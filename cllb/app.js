@@ -1,0 +1,316 @@
+import { Y, joinRoom } from './vendor.js'
+
+const APP_ID = 'chord-charts-p2p-v1'
+const $ = id => document.getElementById(id)
+const songs = new Map()          // your library: id -> {id, name, text}
+let currentId = null
+let transpose = 0
+let size = 16
+let session = null               // {doc, room, send..., bound, ignored}
+
+/* ---------- storage: stays in this browser ---------- */
+const dbReady = new Promise(resolve => {
+  try {
+    const req = indexedDB.open('chord-charts', 1)
+    req.onupgradeneeded = () => req.result.createObjectStore('songs', { keyPath: 'id' })
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => resolve(null)
+  } catch { resolve(null) }
+})
+const store = async () => (await dbReady)?.transaction('songs', 'readwrite').objectStore('songs')
+const save = async song => { songs.set(song.id, song); (await store())?.put(song) }
+const forget = async id => { songs.delete(id); (await store())?.delete(id) }
+const newId = () => crypto.randomUUID()
+
+/* ---------- chords ---------- */
+const CHORD = /^(?:N\.?C\.?|[A-G][#b♯♭]?(?:maj|min|dim|aug|sus|add|no|m|M|°|ø|\+|-|#|b|\d|\([^)\s]*\))*(?:\/[A-G][#b♯♭]?)?)$/
+const FILLER = /^(?:\||\|\||:\||\|:|-+|\/+|%|\.+|x\d+|\d+x|\(x\d+\))$/i
+const NOTES = ['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B']
+const PITCH = { C:0, D:2, E:4, F:5, G:7, A:9, B:11 }
+
+function shift(chord) {
+  if (!transpose || /^N/.test(chord)) return chord
+  return chord.replace(/(^|\/)([A-G])([#b♯♭]?)/g, (_, lead, note, acc) => {
+    const step = acc === '#' || acc === '♯' ? 1 : acc ? -1 : 0
+    return lead + NOTES[(PITCH[note] + step + transpose + 24) % 12]
+  })
+}
+
+const isChordLine = line => {
+  const tokens = line.trim().split(/\s+/).map(t => t.replace(/^\||\|$/g, '')).filter(Boolean)
+  return tokens.some(t => CHORD.test(t)) && tokens.every(t => CHORD.test(t) || FILLER.test(t))
+}
+
+const el = (tag, cls, text) => {
+  const node = document.createElement(tag)
+  if (cls) node.className = cls
+  if (text !== undefined) node.textContent = text
+  return node
+}
+
+// Chords on their own line: keep each one at its original column where possible.
+function chordLine(line) {
+  const row = el('div', 'l')
+  let length = 0
+  for (const m of line.matchAll(/\S+/g)) {
+    const [, open, body, close] = m[0].match(/^(\|?)(.*?)(\|?)$/)
+    const isChord = CHORD.test(body)
+    const word = isChord ? open + shift(body) + close : m[0]
+    const gap = Math.max(m.index - length, length ? 1 : 0)
+    row.append(' '.repeat(gap), isChord ? el('span', 'c', word) : word)
+    length += gap + word.length
+  }
+  return row
+}
+
+// Inline style: [Am]lyrics
+function inlineLine(line) {
+  const row = el('div', 'inline')
+  const parts = line.split(/\[([^\]]*)\]/)
+  const add = (chord, lyric) => {
+    const seg = el('div', 'seg')
+    seg.append(el('span', 'c', chord), el('span', '', lyric))
+    row.append(seg)
+  }
+  if (parts[0]) add('', parts[0])
+  for (let i = 1; i < parts.length; i += 2)
+    add(CHORD.test(parts[i]) ? shift(parts[i]) : `[${parts[i]}]`, parts[i + 1])
+  return row
+}
+
+function renderLine(raw) {
+  const line = raw.replace(/\t/g, '    ')
+  const directive = line.match(/^\s*\{\s*([\w-]+)\s*(?::\s*(.*?))?\s*\}\s*$/)
+  if (directive) return el('div', 'h', directive[2] ?? directive[1].replace(/_/g, ' '))
+  const header = line.match(/^\s*\[([^\]]+)\]\s*$/)
+  if (header && !CHORD.test(header[1])) return el('div', 'h', header[1])
+  if ([...line.matchAll(/\[([^\]]*)\]/g)].some(m => CHORD.test(m[1]))) return inlineLine(line)
+  if (isChordLine(line)) return chordLine(line)
+  return el('div', 'l', line)
+}
+
+/* ---------- screen ---------- */
+const current = () => songs.get(currentId)
+const sharedSong = id => session?.doc.getMap('songs').get(id)
+
+function renderView() {
+  const song = current()
+  $('view').style.fontSize = size + 'px'
+  $('view').replaceChildren(...(song
+    ? song.text.split('\n').map(renderLine)
+    : [el('div', 'l', 'Open a .txt file, or drop one anywhere on this page.')]))
+}
+
+function renderList() {
+  const sorted = [...songs.values()].sort((a, b) => a.name.localeCompare(b.name))
+  $('list').replaceChildren(...sorted.map(song => {
+    const b = el('button', song.id === currentId ? 'on' : '', song.name + ' ')
+    if (sharedSong(song.id)) b.append(el('span', 'tag', 'shared'))
+    b.onclick = () => open(song.id)
+    return b
+  }))
+}
+
+function renderButtons() {
+  const has = !!current()
+  for (const id of ['toggleEdit','up','down','rename','download','remove','share','bring']) $(id).disabled = !has
+  $('share').hidden = !session || !has || !!sharedSong(currentId)
+  $('bring').hidden = !session || !sharedSong(currentId)
+  for (const id of ['copy','shareAll','leave']) $(id).hidden = !session
+  $('start').hidden = !!session
+  $('key').textContent = (transpose > 0 ? '+' : '') + transpose
+}
+
+function refresh() { renderList(); renderView(); renderButtons() }
+
+function open(id) {
+  if (id !== currentId) transpose = 0
+  currentId = id
+  $('editor').value = current()?.text ?? ''
+  refresh()
+}
+
+/* ---------- editing ---------- */
+// Turn a textarea change into the smallest insert/delete, so two editors can merge.
+function applyDiff(ytext, next) {
+  const prev = ytext.toString()
+  let start = 0
+  while (start < prev.length && start < next.length && prev[start] === next[start]) start++
+  let end = 0
+  while (end < prev.length - start && end < next.length - start &&
+         prev[prev.length - 1 - end] === next[next.length - 1 - end]) end++
+  if (start && /[\uD800-\uDBFF]/.test(prev[start - 1])) start--
+  if (end && /[\uDC00-\uDFFF]/.test(prev[prev.length - end])) end--
+  session.doc.transact(() => {
+    ytext.delete(start, prev.length - start - end)
+    ytext.insert(start, next.slice(start, next.length - end))
+  }, 'local')
+}
+
+$('editor').oninput = () => {
+  const song = current()
+  if (!song) return
+  const text = $('editor').value
+  const shared = sharedSong(song.id)
+  if (shared) applyDiff(shared.get('text'), text)
+  save({ ...song, text })
+  renderView()
+}
+
+/* ---------- live session ---------- */
+function share(song) {
+  if (sharedSong(song.id)) return
+  const entry = new Y.Map()
+  entry.set('name', song.name)
+  entry.set('text', new Y.Text(song.text))
+  session.bound.set(song.id, entry)
+  session.doc.transact(() => session.doc.getMap('songs').set(song.id, entry), 'local')
+}
+
+// Copy what is in the shared document into your own library.
+function pull() {
+  const editor = $('editor')
+  for (const [id, entry] of session.doc.getMap('songs')) {
+    if (session.ignored.has(id) || !(entry instanceof Y.Map)) continue
+    const ytext = entry.get('text')
+    if (!(ytext instanceof Y.Text)) continue
+    const name = String(entry.get('name') || 'Untitled')
+    const text = ytext.toString()
+    const mine = songs.get(id)
+    // First time we see this shared copy: never overwrite a different version of yours.
+    if (session.bound.get(id) !== entry) {
+      if (mine && mine.text !== text) save({ id: newId(), name: `${mine.name} (my copy)`, text: mine.text })
+      session.bound.set(id, entry)
+    }
+    if (mine?.text === text && mine.name === name) continue
+    save({ id, name, text })
+    if (id === currentId && editor.value !== text) {
+      // keep the cursor in place when someone else types above it
+      const before = editor.value
+      let same = 0
+      while (same < before.length && before[same] === text[same]) same++
+      const moved = pos => pos <= same ? pos : Math.max(same, pos + text.length - before.length)
+      const { selectionStart, selectionEnd, scrollTop } = editor
+      editor.value = text
+      editor.setSelectionRange(moved(selectionStart), moved(selectionEnd))
+      editor.scrollTop = scrollTop
+    }
+  }
+  refresh()
+}
+
+function join(code) {
+  const doc = new Y.Doc()
+  let room
+  try {
+    room = joinRoom({ appId: APP_ID, password: code }, code)
+  } catch (err) {
+    $('status').textContent = 'Could not start a session: ' + err.message
+    return
+  }
+  const update = room.makeAction('update')
+  const show = room.makeAction('show')
+  session = { doc, room, show, code, bound: new Map(), ignored: new Set() }
+
+  const status = () => {
+    const n = Object.keys(room.getPeers()).length
+    $('status').textContent = n ? `Live with ${n} other${n > 1 ? 's' : ''}` : 'Waiting for others…'
+  }
+  room.onPeerJoin(({ peerId }) => {
+    update.send(Y.encodeStateAsUpdate(doc), { target: peerId })
+    status()
+  })
+  room.onPeerLeave(status)
+  room.onError(() => { $('status').textContent = 'Connection problem: someone could not connect' })
+  update.onMessage(data => Y.applyUpdate(doc, new Uint8Array(data), 'remote'))
+  show.onMessage(id => { if (typeof id === 'string' && songs.has(id)) open(id) })
+  doc.on('update', (bytes, origin) => {
+    if (origin !== 'remote') update.send(bytes)
+    pull()
+  })
+  status()
+  refresh()
+}
+
+/* ---------- buttons and files ---------- */
+async function addFiles(files) {
+  for (const file of files) {
+    const text = (await file.text()).replace(/\r\n?/g, '\n')
+    const name = file.name.replace(/\.(txt|pro|cho)$/i, '')
+    const song = { id: newId(), name, text }
+    await save(song)
+    open(song.id)
+  }
+}
+$('files').onchange = e => { addFiles([...e.target.files]); e.target.value = '' }
+document.addEventListener('dragover', e => e.preventDefault())
+document.addEventListener('drop', e => { e.preventDefault(); addFiles([...e.dataTransfer.files]) })
+
+$('new').onclick = async () => {
+  const name = prompt('Song name')?.trim()
+  if (!name) return
+  const song = { id: newId(), name, text: '' }
+  await save(song)
+  open(song.id)
+  $('editor').hidden = false
+}
+$('toggleEdit').onclick = () => { $('editor').hidden = !$('editor').hidden }
+$('up').onclick = () => { transpose = (transpose + 1) % 12; refresh() }
+$('down').onclick = () => { transpose = (transpose - 1) % 12; refresh() }
+$('bigger').onclick = () => { size = Math.min(40, size + 2); renderView() }
+$('smaller').onclick = () => { size = Math.max(10, size - 2); renderView() }
+$('rename').onclick = () => {
+  const song = current()
+  const name = prompt('New name', song.name)?.trim()
+  if (!name) return
+  save({ ...song, name })
+  const shared = sharedSong(song.id)
+  if (shared) session.doc.transact(() => shared.set('name', name), 'local')
+  refresh()
+}
+$('download').onclick = () => {
+  const { name, text } = current()
+  const a = el('a')
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }))
+  a.download = name.replace(/[\\/:*?"<>|]/g, '-') + '.txt'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+$('remove').onclick = async () => {
+  if (!confirm(`Delete "${current().name}" from this device?`)) return
+  session?.ignored.add(currentId)
+  await forget(currentId)
+  open(null)
+}
+
+$('start').onclick = () => {
+  const code = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('')
+  history.replaceState(null, '', '#room=' + code)
+  join(code)
+}
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(location.href); $('status').textContent = 'Link copied' }
+  catch { prompt('Copy this link', location.href) }
+}
+$('share').onclick = () => share(current())
+$('shareAll').onclick = () => songs.forEach(share)
+$('bring').onclick = () => session.show.send(currentId)
+$('leave').onclick = () => {
+  session.room.leave()
+  session = null
+  history.replaceState(null, '', location.pathname)
+  $('status').textContent = 'Not in a session'
+  refresh()
+}
+window.addEventListener('hashchange', () => location.reload())
+
+/* ---------- start ---------- */
+const all = await store()
+if (all) await new Promise(done => {
+  const req = all.getAll()
+  req.onsuccess = () => { req.result.forEach(s => songs.set(s.id, s)); done() }
+  req.onerror = done
+})
+open(songs.keys().next().value ?? null)
+const code = location.hash.match(/^#room=([a-f0-9]{24})$/)?.[1]
+if (code) join(code)

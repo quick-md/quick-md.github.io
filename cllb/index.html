@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chord Charts</title>
+<style>
+:root{--bg:#fbfaf7;--fg:#1d1d1f;--panel:#f0ede6;--line:#d8d3c8;--chord:#a3420a;--muted:#6d6a63}
+@media (prefers-color-scheme:dark){:root{--bg:#141417;--fg:#e8e6e1;--panel:#1e1e23;--line:#34343c;--chord:#ffb066;--muted:#97948c}}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font:15px system-ui,sans-serif}
+header,.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+header b{margin-right:auto}
+button,.btn{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+[hidden]{display:none!important}
+#status{color:var(--muted)}
+main{flex:1;display:flex;min-height:0}
+nav{width:220px;overflow:auto;border-right:1px solid var(--line);padding:6px}
+nav button{display:block;width:100%;text-align:left;border:0;background:none;margin:2px 0}
+nav button.on{background:var(--panel);font-weight:600}
+nav .tag{color:var(--chord);font-size:12px}
+section{flex:1;display:flex;flex-direction:column;min-width:0}
+#panes{flex:1;display:flex;min-height:0}
+#editor{flex:1;min-width:0;resize:none;border:0;border-right:1px solid var(--line);padding:12px;background:var(--bg);color:var(--fg);font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre}
+#view{flex:1;min-width:0;overflow:auto;padding:14px 18px;font-family:ui-monospace,Menlo,Consolas,monospace;line-height:1.35}
+.l{white-space:pre;min-height:1.35em}
+.c{color:var(--chord);font-weight:700}
+.h{font-weight:700;color:var(--muted);margin-top:.6em;text-transform:uppercase;font-size:.85em}
+.inline{display:flex;flex-wrap:wrap;align-items:flex-end}
+.seg{display:flex;flex-direction:column;white-space:pre}
+.seg span{min-height:1.35em}
+.seg .c{padding-right:.6ch}
+@media (max-width:700px){
+  main{flex-direction:column}
+  nav{width:auto;max-height:22vh;border-right:0;border-bottom:1px solid var(--line)}
+  #panes{flex-direction:column}
+  #editor{border-right:0;border-bottom:1px solid var(--line)}
+}
+</style>
+</head>
+<body>
+<header>
+  <b>Chord Charts</b>
+  <span id="status">Not in a session</span>
+  <label class="btn">Open .txt<input id="files" type="file" accept=".txt,.pro,.cho,text/plain" multiple hidden></label>
+  <button id="new">New</button>
+  <button id="start">Start session</button>
+  <button id="copy" hidden>Copy invite link</button>
+  <button id="shareAll" hidden>Share all songs</button>
+  <button id="leave" hidden>Leave</button>
+</header>
+<main>
+  <nav id="list"></nav>
+  <section>
+    <div class="bar">
+      <button id="toggleEdit">Edit</button>
+      <button id="down">Key −</button><span id="key">0</span><button id="up">Key +</button>
+      <button id="smaller">A−</button><button id="bigger">A+</button>
+      <button id="share" hidden>Share song</button>
+      <button id="bring" hidden>Bring everyone here</button>
+      <button id="rename">Rename</button>
+      <button id="download">Download</button>
+      <button id="remove">Delete</button>
+    </div>
+    <div id="panes">
+      <textarea id="editor" spellcheck="false" hidden></textarea>
+      <div id="view"></div>
+    </div>
+  </section>
+</main>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
