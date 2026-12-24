@@ -270,7 +270,7 @@ function host(code, name, slot) {
     if (slot === undefined) return setTimeout(() => { if (session === s) host(code, name) }, 3000)
     if (slot + 1 < SLOTS) return host(code.slice(0, -1) + (slot + 1), name, slot + 1)
     leave()
-    setStatus('All rooms for this band code are in use')
+    alert('All rooms on this network are in use.')
   })
   present()
   refresh()
@@ -313,38 +313,62 @@ function join(code) {
   refresh()
 }
 
-/* ---------- lobby: each band code has a few fixed room ids that can be asked "who's there?" ---------- */
+/* ---------- lobby: each network has a few fixed room ids that can be asked "who's there?" ---------- */
 const SLOTS = 6
 let lister = null
+let searches = 0
 
-async function bandId() {
-  const band = $('band').value.trim().toLowerCase()
-  if (!band) { $('band').focus(); $('lobbyNote').textContent = 'Enter a band code first.'; return null }
-  try { localStorage.setItem('band', band) } catch {}
-  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(band))
-  return [...new Uint8Array(hash, 0, 8)].map(b => b.toString(16).padStart(2, '0')).join('')
+const hex = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
+
+// Devices on the same network share a public address. Ask a STUN server what ours is.
+function publicAddress() {
+  return new Promise(resolve => {
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] })
+    let v6 = null
+    const done = address => { clearTimeout(timer); pc.close(); resolve(address) }
+    const timer = setTimeout(() => done(v6), 4000)
+    pc.onicecandidate = ({ candidate }) => {
+      if (!candidate) return done(v6)
+      const parts = candidate.candidate.split(' ')
+      if (parts[7] !== 'srflx') return
+      if (!parts[4].includes(':')) done(parts[4])
+      // IPv6 differs per device, but the first four groups are usually shared on one network
+      else v6 = parts[4].split(':').slice(0, 4).join(':')
+    }
+    pc.createDataChannel('probe')
+    pc.createOffer().then(offer => pc.setLocalDescription(offer)).catch(() => done(null))
+  })
 }
 
-function stopListing() { lister?.destroy(); lister = null }
+async function networkId() {
+  const address = await publicAddress()
+  if (!address) return null
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('net:' + address))
+  return hex(new Uint8Array(hash, 0, 8))
+}
+
+function stopListing() { searches++; lister?.destroy(); lister = null }
 
 async function findRooms() {
   stopListing()
+  const search = ++searches
   $('rooms').replaceChildren()
-  const band = await bandId()
-  if (!band) return
-  $('lobbyNote').textContent = 'Looking for rooms…'
+  $('lobbyNote').textContent = 'Looking for rooms on this network…'
+  const net = await networkId()
+  if (search !== searches) return
+  if (!net) { $('lobbyNote').textContent = 'Could not detect your network. Ask the host for an invite link.'; return }
   const peer = lister = new Peer()
   let found = 0
   peer.on('open', () => {
     for (let slot = 0; slot < SLOTS; slot++) {
-      const code = `${band}-${slot}`
+      const code = `${net}-${slot}`
       const conn = peer.connect(PREFIX + code, { reliable: true, metadata: { list: true } })
       conn.on('data', info => {
         if (lister !== peer || info?.type !== 'info') return
         found++
         const button = el('button', '', `Join ${info.name} (${info.players} in room)`)
         button.onclick = () => {
-          closeLobby()
+          showMenu(null)
           history.replaceState(null, '', '#room=' + code)
           join(code)
         }
@@ -358,11 +382,17 @@ async function findRooms() {
     if (lister === peer && err.type !== 'peer-unavailable') $('lobbyNote').textContent = 'Connection problem: ' + err.type
   })
   setTimeout(() => {
-    if (lister === peer && !found) $('lobbyNote').textContent = 'No rooms found. Check the band code, or ask the host to create one.'
+    if (lister === peer && !found) $('lobbyNote').textContent = 'No rooms found. Check you are on the same Wi-Fi as the host, or use an invite link.'
   }, 6000)
 }
 
-function closeLobby() { stopListing(); $('lobby').close() }
+// step: 'choose', 'hostStep', 'joinStep', or null to show the charts
+function showMenu(step) {
+  stopListing()
+  $('home').hidden = !step
+  for (const id of ['choose', 'hostStep', 'joinStep']) $(id).hidden = id !== step
+  if (step === 'joinStep') findRooms()
+}
 
 function leave() {
   const peer = session?.peer
@@ -372,6 +402,7 @@ function leave() {
   history.replaceState(null, '', location.pathname)
   setStatus('Not in a session')
   refresh()
+  showMenu('choose')
 }
 
 async function addFiles(files) {
@@ -424,22 +455,22 @@ $('remove').onclick = async () => {
   open(null)
 }
 
-$('start').onclick = () => {
-  try { $('band').value ||= localStorage.getItem('band') ?? '' } catch {}
-  $('lobbyNote').textContent = ''
-  $('rooms').replaceChildren()
-  $('lobby').showModal()
-  if ($('band').value) findRooms()
-}
+$('start').onclick = () => showMenu('choose')
+$('goHost').onclick = () => showMenu('hostStep')
+$('goJoin').onclick = () => showMenu('joinStep')
+$('solo').onclick = () => showMenu(null)
+for (const back of document.querySelectorAll('.back')) back.onclick = () => showMenu('choose')
 $('find').onclick = findRooms
-$('closeLobby').onclick = closeLobby
-$('lobby').onclose = stopListing
 $('create').onclick = async () => {
-  const band = await bandId()
-  if (!band) return
+  $('create').disabled = true
+  const net = await networkId()
+  $('create').disabled = false
+  if ($('hostStep').hidden) return   // they backed out while we were looking
   const name = $('roomName').value.trim() || 'Rehearsal'
-  closeLobby()
-  host(`${band}-0`, name, 0)
+  showMenu(null)
+  // with no network id the room still works by invite link, it just is not listed
+  if (net) host(`${net}-0`, name, 0)
+  else host(`${hex(crypto.getRandomValues(new Uint8Array(8)))}-0`, name, 0)
 }
 $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText(location.href); $('status').textContent = 'Link copied' }
@@ -464,4 +495,4 @@ if (code) {
   const mine = JSON.parse(sessionStorage.getItem('hosting') ?? 'null')
   if (mine?.code === code) host(code, mine.name)
   else join(code)
-}
+} else showMenu('choose')
