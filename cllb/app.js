@@ -1,12 +1,12 @@
-import { Y, joinRoom } from './vendor.js'
+import { Y, Peer } from './vendor.js'
 
-const APP_ID = 'chord-charts-p2p-v1'
+const PREFIX = 'chordcharts-'    // namespaces our ids on the public PeerJS server
 const $ = id => document.getElementById(id)
 const songs = new Map()          // your library: id -> {id, name, text}
 let currentId = null
 let transpose = 0
 let size = 16
-let session = null               // {doc, room, send..., bound, ignored}
+let session = null               // {host, peer, conns, doc, bound, ignored}
 
 /* ---------- storage: stays in this browser ---------- */
 const dbReady = new Promise(resolve => {
@@ -113,9 +113,8 @@ function renderList() {
 
 function renderButtons() {
   const has = !!current()
-  for (const id of ['toggleEdit','up','down','rename','download','remove','share','bring']) $(id).disabled = !has
-  $('share').hidden = !session || !has || !!sharedSong(currentId)
-  $('bring').hidden = !session || !sharedSong(currentId)
+  for (const id of ['toggleEdit','up','down','rename','download','remove','share']) $(id).disabled = !has
+  $('share').hidden = !session || session.host || !has || !!sharedSong(currentId)
   for (const id of ['copy','shareAll','leave']) $(id).hidden = !session
   $('start').hidden = !!session
   $('key').textContent = (transpose > 0 ? '+' : '') + transpose
@@ -126,7 +125,9 @@ function refresh() { renderList(); renderView(); renderButtons() }
 function open(id) {
   if (id !== currentId) transpose = 0
   currentId = id
+  if (id) sessionStorage.setItem('last', id)
   $('editor').value = current()?.text ?? ''
+  present()
   refresh()
 }
 
@@ -157,7 +158,7 @@ $('editor').oninput = () => {
   renderView()
 }
 
-/* ---------- live session ---------- */
+/* ---------- live session: the host is the hub, everyone connects to it ---------- */
 function share(song) {
   if (sharedSong(song.id)) return
   const entry = new Y.Map()
@@ -165,6 +166,36 @@ function share(song) {
   entry.set('text', new Y.Text(song.text))
   session.bound.set(song.id, entry)
   session.doc.transact(() => session.doc.getMap('songs').set(song.id, entry), 'local')
+}
+
+const send = (message, except) => {
+  for (const conn of session.conns) if (conn !== except && conn.open) conn.send(message)
+}
+
+// Host only: put the song that is open on everyone's screen.
+function present() {
+  if (!session?.host || !current()) return
+  share(current())
+  send({ type: 'show', id: currentId })
+}
+
+const setStatus = text => { $('status').textContent = text }
+
+function newDoc() {
+  const doc = new Y.Doc()
+  session.doc = doc
+  session.bound = new Map()
+  doc.on('update', (data, origin) => {
+    // local edits go to everyone; the host also passes a guest's edit on to the other guests
+    if (origin === 'local') send({ type: 'update', data })
+    else if (session.host) send({ type: 'update', data }, origin)
+    pull()
+  })
+}
+
+function receive(message, conn) {
+  if (message?.type === 'update') Y.applyUpdate(session.doc, new Uint8Array(message.data), conn)
+  if (message?.type === 'show' && !session.host && songs.has(message.id)) open(message.id)
 }
 
 // Copy what is in the shared document into your own library.
@@ -199,36 +230,73 @@ function pull() {
   refresh()
 }
 
-function join(code) {
-  const doc = new Y.Doc()
-  let room
-  try {
-    room = joinRoom({ appId: APP_ID, password: code }, code)
-  } catch (err) {
-    $('status').textContent = 'Could not start a session: ' + err.message
-    return
-  }
-  const update = room.makeAction('update')
-  const show = room.makeAction('show')
-  session = { doc, room, show, code, bound: new Map(), ignored: new Set() }
+function hostStatus() {
+  const n = [...session.conns].filter(c => c.open).length
+  setStatus(n ? `Hosting: ${n} connected` : 'Hosting: waiting for others…')
+}
 
-  const status = () => {
-    const n = Object.keys(room.getPeers()).length
-    $('status').textContent = n ? `Live with ${n} other${n > 1 ? 's' : ''}` : 'Waiting for others…'
+function host(code) {
+  const s = session = { host: true, code, conns: new Set(), ignored: new Set() }
+  newDoc()
+  sessionStorage.setItem('hosting', code)
+  setStatus('Starting session…')
+  s.peer = new Peer(PREFIX + code)
+  s.peer.on('open', hostStatus)
+  s.peer.on('connection', conn => {
+    conn.on('open', () => {
+      s.conns.add(conn)
+      conn.send({ type: 'update', data: Y.encodeStateAsUpdate(s.doc) })
+      if (sharedSong(currentId)) conn.send({ type: 'show', id: currentId })
+      hostStatus()
+    })
+    conn.on('data', message => { if (session === s) receive(message, conn) })
+    conn.on('close', () => { s.conns.delete(conn); if (session === s) hostStatus() })
+  })
+  s.peer.on('disconnected', () => setTimeout(() => { if (session === s && !s.peer.destroyed) s.peer.reconnect() }, 2000))
+  s.peer.on('error', err => {
+    if (session !== s) return
+    // just after a reload the server can still think the old page holds our id
+    if (err.type === 'unavailable-id') setTimeout(() => { if (session === s) { s.peer.destroy(); host(code) } }, 3000)
+    else setStatus('Connection problem: ' + err.type)
+  })
+  present()
+  refresh()
+}
+
+function join(code) {
+  const s = session = { host: false, code, conns: new Set(), ignored: new Set() }
+  newDoc()
+  let timer
+  const retry = why => {
+    if (session !== s) return
+    clearTimeout(timer)
+    setStatus(why + ' Retrying…')
+    s.peer.destroy()
+    timer = setTimeout(connect, 3000)
   }
-  room.onPeerJoin(({ peerId }) => {
-    update.send(Y.encodeStateAsUpdate(doc), { target: peerId })
-    status()
-  })
-  room.onPeerLeave(status)
-  room.onError(() => { $('status').textContent = 'Connection problem: someone could not connect' })
-  update.onMessage(data => Y.applyUpdate(doc, new Uint8Array(data), 'remote'))
-  show.onMessage(id => { if (typeof id === 'string' && songs.has(id)) open(id) })
-  doc.on('update', (bytes, origin) => {
-    if (origin !== 'remote') update.send(bytes)
-    pull()
-  })
-  status()
+  const connect = () => {
+    if (session !== s) return
+    setStatus('Connecting to host…')
+    const peer = s.peer = new Peer()
+    const stale = () => session !== s || s.peer !== peer || peer.destroyed
+    timer = setTimeout(() => { if (!stale()) retry('Could not reach the host.') }, 15000)
+    peer.on('open', () => {
+      const conn = peer.connect(PREFIX + code, { reliable: true })
+      conn.on('open', () => {
+        clearTimeout(timer)
+        newDoc()   // start clean; different local versions are kept as copies
+        s.conns = new Set([conn])
+        setStatus('Connected to host')
+        refresh()
+      })
+      conn.on('data', message => { if (!stale()) receive(message, conn) })
+      conn.on('close', () => { if (!stale()) retry('Lost the host.') })
+    })
+    peer.on('error', err => {
+      if (!stale()) retry(err.type === 'peer-unavailable' ? 'Host is not online.' : `Connection problem (${err.type}).`)
+    })
+  }
+  connect()
   refresh()
 }
 
@@ -286,7 +354,7 @@ $('remove').onclick = async () => {
 $('start').onclick = () => {
   const code = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('')
   history.replaceState(null, '', '#room=' + code)
-  join(code)
+  host(code)
 }
 $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText(location.href); $('status').textContent = 'Link copied' }
@@ -294,12 +362,13 @@ $('copy').onclick = async () => {
 }
 $('share').onclick = () => share(current())
 $('shareAll').onclick = () => songs.forEach(share)
-$('bring').onclick = () => session.show.send(currentId)
 $('leave').onclick = () => {
-  session.room.leave()
+  const { peer } = session
   session = null
+  peer.destroy()
+  sessionStorage.removeItem('hosting')
   history.replaceState(null, '', location.pathname)
-  $('status').textContent = 'Not in a session'
+  setStatus('Not in a session')
   refresh()
 }
 window.addEventListener('hashchange', () => location.reload())
@@ -311,6 +380,7 @@ if (all) await new Promise(done => {
   req.onsuccess = () => { req.result.forEach(s => songs.set(s.id, s)); done() }
   req.onerror = done
 })
-open(songs.keys().next().value ?? null)
+const last = sessionStorage.getItem('last')
+open(songs.has(last) ? last : songs.keys().next().value ?? null)
 const code = location.hash.match(/^#room=([a-f0-9]{24})$/)?.[1]
-if (code) join(code)
+if (code) (sessionStorage.getItem('hosting') === code ? host : join)(code)
