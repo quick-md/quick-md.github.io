@@ -235,14 +235,23 @@ function hostStatus() {
   setStatus(n ? `Hosting: ${n} connected` : 'Hosting: waiting for others…')
 }
 
-function host(code) {
-  const s = session = { host: true, code, conns: new Set(), ignored: new Set() }
+function host(code, name, slot) {
+  // slot is set while claiming a free room; when resuming after a reload we keep our old id
+  const s = session = { host: true, code, name, conns: new Set(), ignored: new Set() }
   newDoc()
-  sessionStorage.setItem('hosting', code)
   setStatus('Starting session…')
   s.peer = new Peer(PREFIX + code)
-  s.peer.on('open', hostStatus)
+  s.peer.on('open', () => {
+    sessionStorage.setItem('hosting', JSON.stringify({ code, name }))
+    history.replaceState(null, '', '#room=' + code)
+    hostStatus()
+  })
   s.peer.on('connection', conn => {
+    // someone browsing the room list, not joining
+    if (conn.metadata?.list) {
+      conn.on('open', () => conn.send({ type: 'info', name, players: s.conns.size + 1 }))
+      return
+    }
     conn.on('open', () => {
       s.conns.add(conn)
       conn.send({ type: 'update', data: Y.encodeStateAsUpdate(s.doc) })
@@ -256,8 +265,12 @@ function host(code) {
   s.peer.on('error', err => {
     if (session !== s) return
     // just after a reload the server can still think the old page holds our id
-    if (err.type === 'unavailable-id') setTimeout(() => { if (session === s) { s.peer.destroy(); host(code) } }, 3000)
-    else setStatus('Connection problem: ' + err.type)
+    if (err.type !== 'unavailable-id') return setStatus('Connection problem: ' + err.type)
+    s.peer.destroy()
+    if (slot === undefined) return setTimeout(() => { if (session === s) host(code, name) }, 3000)
+    if (slot + 1 < SLOTS) return host(code.slice(0, -1) + (slot + 1), name, slot + 1)
+    leave()
+    setStatus('All rooms for this band code are in use')
   })
   present()
   refresh()
@@ -300,7 +313,67 @@ function join(code) {
   refresh()
 }
 
-/* ---------- buttons and files ---------- */
+/* ---------- lobby: each band code has a few fixed room ids that can be asked "who's there?" ---------- */
+const SLOTS = 6
+let lister = null
+
+async function bandId() {
+  const band = $('band').value.trim().toLowerCase()
+  if (!band) { $('band').focus(); $('lobbyNote').textContent = 'Enter a band code first.'; return null }
+  try { localStorage.setItem('band', band) } catch {}
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(band))
+  return [...new Uint8Array(hash, 0, 8)].map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
+function stopListing() { lister?.destroy(); lister = null }
+
+async function findRooms() {
+  stopListing()
+  $('rooms').replaceChildren()
+  const band = await bandId()
+  if (!band) return
+  $('lobbyNote').textContent = 'Looking for rooms…'
+  const peer = lister = new Peer()
+  let found = 0
+  peer.on('open', () => {
+    for (let slot = 0; slot < SLOTS; slot++) {
+      const code = `${band}-${slot}`
+      const conn = peer.connect(PREFIX + code, { reliable: true, metadata: { list: true } })
+      conn.on('data', info => {
+        if (lister !== peer || info?.type !== 'info') return
+        found++
+        const button = el('button', '', `Join ${info.name} (${info.players} in room)`)
+        button.onclick = () => {
+          closeLobby()
+          history.replaceState(null, '', '#room=' + code)
+          join(code)
+        }
+        $('rooms').append(button)
+        $('lobbyNote').textContent = ''
+        conn.close()
+      })
+    }
+  })
+  peer.on('error', err => {
+    if (lister === peer && err.type !== 'peer-unavailable') $('lobbyNote').textContent = 'Connection problem: ' + err.type
+  })
+  setTimeout(() => {
+    if (lister === peer && !found) $('lobbyNote').textContent = 'No rooms found. Check the band code, or ask the host to create one.'
+  }, 6000)
+}
+
+function closeLobby() { stopListing(); $('lobby').close() }
+
+function leave() {
+  const peer = session?.peer
+  session = null
+  peer?.destroy()
+  sessionStorage.removeItem('hosting')
+  history.replaceState(null, '', location.pathname)
+  setStatus('Not in a session')
+  refresh()
+}
+
 async function addFiles(files) {
   for (const file of files) {
     const text = (await file.text()).replace(/\r\n?/g, '\n')
@@ -352,9 +425,21 @@ $('remove').onclick = async () => {
 }
 
 $('start').onclick = () => {
-  const code = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('')
-  history.replaceState(null, '', '#room=' + code)
-  host(code)
+  try { $('band').value ||= localStorage.getItem('band') ?? '' } catch {}
+  $('lobbyNote').textContent = ''
+  $('rooms').replaceChildren()
+  $('lobby').showModal()
+  if ($('band').value) findRooms()
+}
+$('find').onclick = findRooms
+$('closeLobby').onclick = closeLobby
+$('lobby').onclose = stopListing
+$('create').onclick = async () => {
+  const band = await bandId()
+  if (!band) return
+  const name = $('roomName').value.trim() || 'Rehearsal'
+  closeLobby()
+  host(`${band}-0`, name, 0)
 }
 $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText(location.href); $('status').textContent = 'Link copied' }
@@ -362,15 +447,7 @@ $('copy').onclick = async () => {
 }
 $('share').onclick = () => share(current())
 $('shareAll').onclick = () => songs.forEach(share)
-$('leave').onclick = () => {
-  const { peer } = session
-  session = null
-  peer.destroy()
-  sessionStorage.removeItem('hosting')
-  history.replaceState(null, '', location.pathname)
-  setStatus('Not in a session')
-  refresh()
-}
+$('leave').onclick = leave
 window.addEventListener('hashchange', () => location.reload())
 
 /* ---------- start ---------- */
@@ -382,5 +459,9 @@ if (all) await new Promise(done => {
 })
 const last = sessionStorage.getItem('last')
 open(songs.has(last) ? last : songs.keys().next().value ?? null)
-const code = location.hash.match(/^#room=([a-f0-9]{24})$/)?.[1]
-if (code) (sessionStorage.getItem('hosting') === code ? host : join)(code)
+const code = location.hash.match(/^#room=([a-f0-9]{16}-\d)$/)?.[1]
+if (code) {
+  const mine = JSON.parse(sessionStorage.getItem('hosting') ?? 'null')
+  if (mine?.code === code) host(code, mine.name)
+  else join(code)
+}

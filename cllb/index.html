@@ -37,6 +37,11 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
   #panes{flex-direction:column}
   #editor{border-right:0;border-bottom:1px solid var(--line)}
 }
+dialog{width:min(420px,92vw);background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:10px}
+dialog::backdrop{background:#0008}
+input{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 8px;max-width:100%}
+#band{display:block;width:100%;margin-top:4px}
+#rooms button{display:block;width:100%;margin-top:6px}
 </style>
 </head>
 <body>
@@ -45,11 +50,21 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
   <span id="status">Not in a session</span>
   <label class="btn">Open .txt<input id="files" type="file" accept=".txt,.pro,.cho,text/plain" multiple hidden></label>
   <button id="new">New</button>
-  <button id="start">Start session</button>
+  <button id="start">Host or join</button>
   <button id="copy" hidden>Copy invite link</button>
   <button id="shareAll" hidden>Share all songs</button>
   <button id="leave" hidden>Leave</button>
 </header>
+<dialog id="lobby">
+  <label>Band code <input id="band" placeholder="something only your band knows"></label>
+  <h3>Join a room</h3>
+  <button id="find">Find rooms</button>
+  <div id="rooms"></div>
+  <p id="lobbyNote"></p>
+  <h3>Host a room</h3>
+  <input id="roomName" placeholder="Room name"> <button id="create">Create room</button>
+  <p><button id="closeLobby">Close</button></p>
+</dialog>
 <main>
   <nav id="list"></nav>
   <section>
