@@ -24,10 +24,15 @@ aside{width:280px;flex:none;display:flex;flex-direction:column;background:var(--
 aside h2{font-size:17px;padding:0 4px}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #list{flex:1;overflow:auto;display:flex;flex-direction:column;gap:2px}
-#list button{flex:none;justify-content:space-between;min-height:44px;border-color:transparent;background:none;font-weight:450;width:100%}
-#list button.on{background:var(--soft);font-weight:650}
-#list .name{overflow:hidden;text-overflow:ellipsis}
+#list .song{display:flex;align-items:center;gap:8px;border-radius:10px;padding:0 14px;cursor:pointer;flex:none;justify-content:space-between;min-height:44px;border-color:transparent;background:none;font-weight:450;width:100%}
+#list .song.on{background:var(--soft);font-weight:650}
+#list .name{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis}
 .tag{font-size:11px;color:var(--chord);border:1px solid currentColor;border-radius:99px;padding:0 7px}
+#selectBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 4px}
+#selectBar label{flex:1 0 100%;display:flex;align-items:center;gap:8px;min-height:32px;padding:0 10px}
+#selectBar button{flex:1}
+#selectBar input,#list input{width:20px;min-height:20px;height:20px;flex:none;accent-color:var(--accent)}
+#deleteSelected:not(:disabled){color:#dc2626;border-color:#dc2626}
 .session{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px}
 #status{font-size:12.5px;color:var(--muted)}
 
@@ -53,6 +58,16 @@ details{position:relative}
 .block{margin-top:1.3em}
 .sheet h2{display:inline-block;font-size:.72em;letter-spacing:.09em;text-transform:uppercase;background:var(--soft);color:var(--chord);border-radius:6px;padding:3px 9px;margin-bottom:.6em}
 .block>h2+*{clear:both}
+.tinted .block{border-radius:10px;padding:.45em .7em}
+.tinted .block[data-tint]{background:rgb(var(--tint) / .09)}
+.tinted .block.cont{margin-top:0;border-top-left-radius:0;border-top-right-radius:0}
+.tinted .block:has(+ .cont){border-bottom-left-radius:0;border-bottom-right-radius:0}
+.block[data-tint="0"]{--tint:59 130 246}
+.block[data-tint="1"]{--tint:245 158 11}
+.block[data-tint="2"]{--tint:16 185 129}
+.block[data-tint="3"]{--tint:236 72 153}
+.block[data-tint="4"]{--tint:139 92 246}
+.block[data-tint="5"]{--tint:6 182 212}
 .row{display:flex;flex-wrap:wrap;align-items:flex-end;margin-bottom:.35em}
 .unit{display:inline-flex;max-width:100%}
 .seg{display:flex;flex-direction:column}
@@ -91,7 +106,7 @@ dialog .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .fill .block{margin-top:.8em;break-inside:avoid}
 .fill .row,.fill .bars,.fill .tab{break-inside:avoid}
 #speed{min-height:30px;width:120px;padding:0;border:0;background:none;accent-color:var(--accent)}
-#fit,#chords{width:22px;min-height:22px;accent-color:var(--accent)}
+#fit,#chords,#colours{width:22px;min-height:22px;accent-color:var(--accent)}
 #view.nochords :is(.c,.bars,.tab){display:none}
 body.full aside,body.full #songsBtn,body.full #scrim{display:none}
 @media (max-width:760px){
@@ -116,9 +131,17 @@ body.full aside,body.full #songsBtn,body.full #scrim{display:none}
     <label class="btn primary">Open .txt<input id="files" type="file" accept=".txt,.pro,.cho,text/plain" multiple hidden></label>
     <button id="new">New song</button>
   </div>
+  <button id="select" hidden>Select songs</button>
+  <div id="selectBar" hidden>
+    <label><input id="selectAll" type="checkbox"> Select all</label>
+    <button id="deleteSelected">Delete (0)</button>
+    <button id="selectCancel">Cancel</button>
+  </div>
   <nav id="list"></nav>
   <div class="session">
     <button id="start">Host or join</button>
+    <button id="keep" hidden>Save this song to my library</button>
+    <button id="keepAll" hidden>Save all room songs</button>
     <button id="copy" hidden>Copy invite link</button>
     <button id="shareAll" hidden>Share all songs</button>
     <button id="leave" hidden>Leave room</button>
@@ -137,13 +160,13 @@ body.full aside,body.full #songsBtn,body.full #scrim{display:none}
       <div class="pop">
         <div class="step"><span>Key</span><button id="down" class="stay" aria-label="Key down">−</button><b id="key">0</b><button id="up" class="stay" aria-label="Key up">+</button></div>
         <div class="step"><span>Text size</span><button id="smaller" class="stay" aria-label="Smaller text">A−</button><button id="bigger" class="stay" aria-label="Bigger text">A+</button></div>
+        <label class="step"><span>Section colours</span><input id="colours" type="checkbox"></label>
         <label class="step"><span>Show chords</span><input id="chords" type="checkbox" checked></label>
         <label class="step"><span>Scroll speed</span><input id="speed" type="range" min="1" max="10" value="3"></label>
         <label class="step"><span>Fit to screen</span><input id="fit" type="checkbox" checked></label>
         <button id="share" hidden>Share with room</button>
         <button id="rename">Rename</button>
         <button id="download">Download .txt</button>
-        <button id="remove">Delete</button>
       </div>
     </details>
   </header>
@@ -217,7 +240,8 @@ const dbReady = new Promise(resolve => {
   } catch { resolve(null) }
 })
 const store = async () => (await dbReady)?.transaction('songs', 'readwrite').objectStore('songs')
-const save = async song => { songs.set(song.id, song); (await store())?.put(song) }
+// temp songs belong to the room: shown while you are in it, never written to this device
+const save = async song => { songs.set(song.id, song); if (!song.temp) (await store())?.put(song) }
 const forget = async id => { songs.delete(id); (await store())?.delete(id) }
 const newId = () => crypto.randomUUID()
 
@@ -313,14 +337,30 @@ function renderChart(song) {
   const sheet = el('article', 'sheet')
   const title = el('h1', '', song.name)
   sheet.append(title)
-  let block = null
-  const body = () => block ?? sheet.appendChild(block = el('section', 'block'))
+  let block = null, tint = null
+  const tints = new Map()     // repeats of a section ("Chorus 1") get the same colour
+  const body = () => {
+    if (!block) {
+      sheet.appendChild(block = el('section', 'block'))
+      if (tint !== null) block.dataset.tint = tint
+      // carries on from the block above (a blank line inside a section)
+      block.cont = tint !== null
+    }
+    return block
+  }
   const lines = song.text.replace(/\t/g, '    ').split('\n')
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     const head = heading(line)
     if (head?.kind === 'title') title.textContent = head.text
-    else if (head?.kind === 'section') { block = null; body().append(el('h2', '', head.text)) }
+    else if (head?.kind === 'section') {
+      const key = head.text.toLowerCase().replace(/\(.*?\)|x\s*\d+|\d+\s*x/g, '').trim()
+      if (!tints.has(key)) tints.set(key, tints.size % 6)
+      tint = tints.get(key)
+      block = null
+      body().append(el('h2', '', head.text))
+      block.cont = false
+    }
     else if (head?.kind === 'note') body().append(el('div', 'note', head.text))
     else if (head) continue
     else if (!line.trim()) { if (block && !(block.children.length === 1 && block.firstChild.tagName === 'H2')) block = null }
@@ -338,6 +378,7 @@ function renderChart(song) {
       } else body().append(chordsOnly(line))
     } else body().append(el('div', 'text', line))
   }
+  for (const part of sheet.querySelectorAll('.block')) part.classList.toggle('cont', !!part.cont)
   return sheet
 }
 
@@ -419,23 +460,71 @@ function startScroll() {
   $('play').classList.add('primary')
 }
 
+const sortedSongs = () => [...songs.values()].sort((a, b) => a.name.localeCompare(b.name))
+const firstSong = () => sortedSongs()[0]?.id ?? null
+let selected = null              // a Set of song ids while choosing what to delete
+
 function renderList() {
-  const sorted = [...songs.values()].sort((a, b) => a.name.localeCompare(b.name))
+  const sorted = sortedSongs()
   $('list').replaceChildren(...sorted.map(song => {
-    const b = el('button', song.id === currentId ? 'on' : '')
-    b.append(el('span', 'name', song.name))
-    if (sharedSong(song.id)) b.append(el('span', 'tag', 'shared'))
-    b.onclick = () => { open(song.id); drawer(false) }
-    return b
+    const row = el(selected ? 'label' : 'button', 'song' + (song.id === currentId ? ' on' : ''))
+    if (selected) {
+      const box = el('input')
+      box.type = 'checkbox'
+      box.checked = selected.has(song.id)
+      box.disabled = !!song.temp    // not in your library, so nothing to delete
+      box.onchange = () => { box.checked ? selected.add(song.id) : selected.delete(song.id); renderSelect() }
+      row.append(box)
+    } else row.onclick = () => { open(song.id); drawer(false) }
+    row.append(el('span', 'name', song.name))
+    if (song.temp) row.append(el('span', 'tag', 'room'))
+    else if (sharedSong(song.id)) row.append(el('span', 'tag', 'shared'))
+    return row
   }))
+  renderSelect()
+}
+
+function renderSelect() {
+  const mine = sortedSongs().filter(s => !s.temp)
+  if (selected) for (const id of selected) if (!songs.has(id)) selected.delete(id)
+  $('select').hidden = !!selected || !mine.length
+  $('selectBar').hidden = !selected
+  if (!selected) return
+  $('selectAll').checked = !!mine.length && selected.size === mine.length
+  $('deleteSelected').textContent = `Delete (${selected.size})`
+  $('deleteSelected').disabled = !selected.size
+}
+
+async function deleteSelected() {
+  const ids = [...selected]
+  const note = session?.host ? ' They will also be removed from the room.' : ''
+  if (!confirm(`Delete ${ids.length} song${ids.length > 1 ? 's' : ''} from this device?${note}`)) return
+  selected = null
+  for (const id of ids) await forget(id)
+  if (session) {
+    const inRoom = session.doc.getMap('songs')
+    // only the host can take a song out of the room; a guest just drops their own copy
+    if (session.host) session.doc.transact(() => ids.forEach(id => inRoom.delete(id)), 'local')
+    else { ids.forEach(id => session.bound.delete(id)); pull() }
+  }
+  if (!songs.has(currentId)) open(firstSong())
+  else { $('editor').value = current().text; refresh() }
+}
+
+// Guests: keep a room song on this device.
+const keep = songsToKeep => {
+  for (const song of songsToKeep) if (song.temp) save({ ...song, temp: false })
+  refresh()
 }
 
 function renderButtons() {
   const has = !!current()
-  for (const id of ['toggleEdit','up','down','rename','download','remove','share']) $(id).disabled = !has
+  for (const id of ['toggleEdit','up','down','rename','download','share']) $(id).disabled = !has
   $('share').hidden = !session || session.host || !has || !!sharedSong(currentId)
   for (const id of ['copy','shareAll','leave']) $(id).hidden = !session
   $('start').hidden = !!session
+  $('keep').hidden = !current()?.temp
+  $('keepAll').hidden = ![...songs.values()].some(s => s.temp)
   const editing = !$('editor').hidden
   $('toggleEdit').textContent = editing ? 'Done' : 'Edit'
   $('panes').classList.toggle('editing', editing)
@@ -544,11 +633,11 @@ function pull() {
     const mine = songs.get(id)
     // First time we see this shared copy: never overwrite a different version of yours.
     if (session.bound.get(id) !== entry) {
-      if (mine && mine.text !== text) save({ id: newId(), name: `${mine.name} (my copy)`, text: mine.text })
+      if (mine && !mine.temp && mine.text !== text) save({ id: newId(), name: `${mine.name} (my copy)`, text: mine.text })
       session.bound.set(id, entry)
     }
     if (mine?.text === text && mine.name === name) continue
-    save({ id, name, text })
+    save({ id, name, text, temp: !session.host && (!mine || !!mine.temp) })
     if (id === currentId && editor.value !== text) {
       // keep the cursor in place when someone else types above it
       const before = editor.value
@@ -561,6 +650,10 @@ function pull() {
       editor.scrollTop = scrollTop
     }
   }
+  // the host removed a song from the room
+  const inRoom = session.doc.getMap('songs')
+  for (const song of songs.values()) if (song.temp && !inRoom.has(song.id)) songs.delete(song.id)
+  if (currentId && !songs.has(currentId)) open(firstSong())
   refresh()
 }
 
@@ -738,8 +831,10 @@ function endSession() {
   const peer = session?.peer
   session = null
   peer?.destroy()
+  for (const song of songs.values()) if (song.temp) songs.delete(song.id)
   setStatus('Not in a session')
-  refresh()
+  if (!songs.has(currentId)) open(firstSong())
+  else refresh()
 }
 
 function leave() {
@@ -793,6 +888,13 @@ function showChords() {
   $('view').classList.toggle('nochords', !$('chords').checked)
   renderView()
 }
+try { $('colours').checked = localStorage.getItem('colours') === 'on' } catch {}
+$('view').classList.toggle('tinted', $('colours').checked)
+$('colours').onchange = () => {
+  try { localStorage.setItem('colours', $('colours').checked ? 'on' : 'off') } catch {}
+  $('view').classList.toggle('tinted', $('colours').checked)
+  renderView()
+}
 try { $('chords').checked = localStorage.getItem('chords') !== 'off' } catch {}
 $('view').classList.toggle('nochords', !$('chords').checked)
 $('chords').onchange = () => {
@@ -838,13 +940,15 @@ $('download').onclick = () => {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
-$('remove').onclick = async () => {
-  if (!confirm(`Delete "${current().name}" from this device?`)) return
-  session?.ignored.add(currentId)
-  await forget(currentId)
-  open(null)
+$('select').onclick = () => { selected = new Set(); renderList() }
+$('selectCancel').onclick = () => { selected = null; renderList() }
+$('selectAll').onchange = () => {
+  selected = new Set($('selectAll').checked ? sortedSongs().filter(s => !s.temp).map(s => s.id) : [])
+  renderList()
 }
-
+$('deleteSelected').onclick = deleteSelected
+$('keep').onclick = () => keep([current()])
+$('keepAll').onclick = () => keep([...songs.values()])
 $('start').onclick = () => { drawer(false); showMenu('choose') }
 $('goHost').onclick = () => showMenu('hostStep')
 $('goJoin').onclick = () => showMenu('joinStep')
