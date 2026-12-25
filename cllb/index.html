@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>Chord Charts</title>
 <style>
 :root{--bg:#f4f5f7;--card:#fff;--fg:#171a21;--muted:#6b7280;--line:#e4e6eb;--accent:#4f46e5;--soft:#eeedfd;--chord:#4338ca;color-scheme:light}
@@ -84,13 +85,22 @@ dialog::backdrop{background:#000a}
 #askNote:empty{display:none}
 dialog .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 
+.sheet.cols{max-width:1500px;column-gap:48px;column-rule:1px solid var(--line);padding-bottom:20px}
+.sheet.cols h1{column-span:all}
+.sheet.cols .block{break-inside:avoid}
+.sheet.cols .row,.sheet.cols .bars,.sheet.cols .tab{break-inside:avoid}
+#speed{min-height:30px;width:120px;padding:0;border:0;background:none;accent-color:var(--accent)}
+#fit,#chords{width:22px;min-height:22px;accent-color:var(--accent)}
+#view.nochords :is(.c,.bars,.tab){display:none}
+body.full aside,body.full #songsBtn,body.full #scrim{display:none}
+@media (min-width:800px){#view{padding:14px}.sheet.cols{padding-top:18px}}
 @media (max-width:760px){
   aside{position:fixed;inset:0 auto 0 0;z-index:11;width:min(300px,85vw);padding-top:calc(14px + env(safe-area-inset-top));transform:translateX(-105%);visibility:hidden;transition:transform .2s,visibility .2s}
   body.drawer aside{transform:none;visibility:visible}
   body.drawer #scrim{display:block;position:fixed;inset:0;z-index:10;background:#0008}
   #songsBtn{display:inline-flex}
   header{gap:6px;padding-left:8px;padding-right:8px}
-  header button,header summary{padding:0 11px}
+  header button,header summary{padding:0 10px;min-width:40px}
   #panes.editing #view{display:none}
   #editor{border-right:0}
   #view{padding:0}
@@ -117,14 +127,19 @@ dialog .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 <div id="scrim"></div>
 <main>
   <header>
-    <button id="songsBtn">☰ Songs</button>
+    <button id="songsBtn" aria-label="Songs">☰</button>
     <div class="head"><div id="title">Chord Charts</div><span id="status">Not in a session</span></div>
+    <button id="play" aria-label="Auto scroll">▶</button>
+    <button id="full" aria-label="Fullscreen">⛶</button>
     <button id="toggleEdit">Edit</button>
     <details>
       <summary aria-label="Song options">Aa ♯</summary>
       <div class="pop">
         <div class="step"><span>Key</span><button id="down" class="stay" aria-label="Key down">−</button><b id="key">0</b><button id="up" class="stay" aria-label="Key up">+</button></div>
         <div class="step"><span>Text size</span><button id="smaller" class="stay" aria-label="Smaller text">A−</button><button id="bigger" class="stay" aria-label="Bigger text">A+</button></div>
+        <label class="step"><span>Show chords</span><input id="chords" type="checkbox" checked></label>
+        <label class="step"><span>Scroll speed</span><input id="speed" type="range" min="1" max="10" value="3"></label>
+        <label class="step"><span>Fit to screen</span><input id="fit" type="checkbox" checked></label>
         <button id="share" hidden>Share with room</button>
         <button id="rename">Rename</button>
         <button id="download">Download .txt</button>
@@ -188,6 +203,7 @@ const songs = new Map()          // your library: id -> {id, name, text}
 let currentId = null
 let transpose = 0
 let size = 16
+let fit = true
 let session = null               // {host, peer, conns, doc, bound, ignored}
 
 /* ---------- storage: stays in this browser ---------- */
@@ -328,14 +344,70 @@ function renderChart(song) {
 const current = () => songs.get(currentId)
 const sharedSong = id => session?.doc.getMap('songs').get(id)
 
+let shown = null
 function renderView() {
+  const view = $('view')
   const song = current()
-  $('view').style.fontSize = size + 'px'
+  const place = shown === currentId ? view.scrollTop : 0
+  shown = currentId
+  view.style.fontSize = size + 'px'
   $('title').textContent = song?.name ?? 'Chord Charts'
-  if (song) return $('view').replaceChildren(renderChart(song))
-  const empty = el('div', 'empty')
-  empty.append(el('h2', '', 'No song open'), el('p', '', 'Add a .txt chord chart from the song list, or drop one here.'))
-  $('view').replaceChildren(empty)
+  if (!song) {
+    const empty = el('div', 'empty')
+    empty.append(el('h2', '', 'No song open'), el('p', '', 'Add a .txt chord chart from the song list, or drop one here.'))
+    return view.replaceChildren(empty)
+  }
+  const sheet = renderChart(song)
+  view.replaceChildren(sheet)
+  if (fit) fitToScreen(view, sheet)
+  view.scrollTop = place
+}
+
+// Wide screens: try two or three columns, shrinking the text a little, until nothing needs scrolling.
+function fitToScreen(view, sheet) {
+  if (view.clientWidth < 800) return
+  const fits = () => view.scrollHeight <= view.clientHeight + 1
+  if (fits()) return
+  const most = view.clientWidth >= 1500 ? 3 : 2
+  for (let px = size; px >= 13; px--) {
+    view.style.fontSize = px + 'px'
+    for (let n = 2; n <= most; n++) {
+      sheet.className = 'sheet cols'
+      sheet.style.columnCount = n
+      if (fits()) return
+    }
+  }
+  // too long to fit: one column reads better than scrolling up and down between two
+  view.style.fontSize = size + 'px'
+  sheet.className = 'sheet'
+  sheet.style.columnCount = ''
+}
+
+/* ---------- auto scroll ---------- */
+let scrolling = 0, touching = false
+
+function stopScroll() {
+  cancelAnimationFrame(scrolling)
+  scrolling = 0
+  $('play').textContent = '▶'
+  $('play').classList.remove('primary')
+}
+
+function startScroll() {
+  const view = $('view')
+  if (view.scrollHeight <= view.clientHeight + 1) return
+  let at = view.scrollTop, then = null
+  const step = now => {
+    // follow the reader if they scroll by hand
+    if (touching || Math.abs(view.scrollTop - at) > 3) at = view.scrollTop
+    else if (then !== null) view.scrollTop = at += (now - then) / 1000 * $('speed').value * 6
+    then = now
+    if (at >= view.scrollHeight - view.clientHeight - 1) return stopScroll()
+    scrolling = requestAnimationFrame(step)
+  }
+  scrolling = requestAnimationFrame(step)
+  $('play').textContent = '❚❚'
+  $('play').classList.add('primary')
 }
 
 function renderList() {
@@ -364,7 +436,7 @@ function renderButtons() {
 function refresh() { renderList(); renderView(); renderButtons() }
 
 function open(id) {
-  if (id !== currentId) transpose = 0
+  if (id !== currentId) { transpose = 0; stopScroll() }
   currentId = id
   if (id) sessionStorage.setItem('last', id)
   $('editor').value = current()?.text ?? ''
@@ -420,7 +492,10 @@ function present() {
   send({ type: 'show', id: currentId })
 }
 
-const setStatus = text => { $('status').textContent = text }
+const setStatus = text => {
+  $('status').textContent = text
+  if ($('ask').open && session) $('askNote').textContent = text
+}
 
 function newDoc() {
   const doc = new Y.Doc()
@@ -567,6 +642,7 @@ function join(code, password) {
         s.conns = new Set([conn])
         sessionStorage.setItem('joined', JSON.stringify({ code, password }))
         setStatus('Connected to host')
+        if ($('ask').open) { $('ask').close(); showMenu(null) }
         refresh()
       })
       conn.on('close', () => { if (!stale()) retry('Lost the host.') })
@@ -584,21 +660,29 @@ const SLOTS = 18
 
 // Asked only when someone picks a particular room (or opens its invite link).
 function askPassword(code, note = '') {
+  if ($('home').hidden) showMenu('choose')   // never show the charts while unverified
   $('askNote').textContent = note
   $('askPass').value = ''
-  $('askForm').onsubmit = () => {
-    const password = $('askPass').value
-    showMenu(null)
+  $('askOk').disabled = false
+  $('askForm').onsubmit = e => {
+    e.preventDefault()
+    if (session) endSession()
+    $('askOk').disabled = true
+    $('askNote').textContent = 'Checking…'
     history.replaceState(null, '', '#room=' + code)
-    join(code, password)
+    join(code, $('askPass').value)
   }
-  $('ask').showModal()
+  if (!$('ask').open) $('ask').showModal()
 }
-$('askCancel').onclick = () => {
+function cancelPassword() {
   $('ask').close()
+  if (session) endSession()
   history.replaceState(null, '', location.pathname)
   showMenu('choose')
 }
+$('askCancel').onclick = cancelPassword
+$('ask').oncancel = e => { e.preventDefault(); cancelPassword() }
+
 let lister = null
 
 function stopListing() { lister?.destroy(); lister = null }
@@ -682,7 +766,7 @@ $('new').onclick = async () => {
   open(song.id)
   drawer(false)
 }
-$('toggleEdit').onclick = () => { $('editor').hidden = !$('editor').hidden; renderButtons() }
+$('toggleEdit').onclick = () => { $('editor').hidden = !$('editor').hidden; renderButtons(); renderView() }
 $('songsBtn').onclick = () => drawer(!document.body.classList.contains('drawer'))
 $('scrim').onclick = () => drawer(false)
 // close pop-up menus after a choice or a tap elsewhere
@@ -692,8 +776,43 @@ document.addEventListener('click', e => {
 })
 $('up').onclick = () => { transpose = (transpose + 1) % 12; refresh() }
 $('down').onclick = () => { transpose = (transpose - 1) % 12; refresh() }
-$('bigger').onclick = () => { size = Math.min(40, size + 2); renderView() }
-$('smaller').onclick = () => { size = Math.max(10, size - 2); renderView() }
+$('bigger').onclick = () => { setFit(false); size = Math.min(40, size + 2); renderView() }
+$('smaller').onclick = () => { setFit(false); size = Math.max(10, size - 2); renderView() }
+function setFit(on) { fit = $('fit').checked = on }
+$('fit').onchange = () => { fit = $('fit').checked; if (fit) size = 16; renderView() }
+// each person chooses for themselves, so a singer can hide chords while the band keeps them
+function showChords() {
+  $('view').classList.toggle('nochords', !$('chords').checked)
+  renderView()
+}
+try { $('chords').checked = localStorage.getItem('chords') !== 'off' } catch {}
+$('view').classList.toggle('nochords', !$('chords').checked)
+$('chords').onchange = () => {
+  try { localStorage.setItem('chords', $('chords').checked ? 'on' : 'off') } catch {}
+  showChords()
+}
+$('play').onclick = () => scrolling ? stopScroll() : startScroll()
+try { $('speed').value = localStorage.getItem('speed') || 3 } catch {}
+$('speed').oninput = () => { try { localStorage.setItem('speed', $('speed').value) } catch {} }
+$('view').addEventListener('touchstart', () => { touching = true }, { passive: true })
+for (const type of ['touchend', 'touchcancel']) $('view').addEventListener(type, () => { touching = false }, { passive: true })
+
+/* ---------- fullscreen ---------- */
+function setFull(on) {
+  document.body.classList.toggle('full', on)
+  $('full').textContent = on ? '✕' : '⛶'
+  $('full').setAttribute('aria-label', on ? 'Exit fullscreen' : 'Fullscreen')
+  renderView()
+}
+$('full').onclick = () => {
+  const on = !document.body.classList.contains('full')
+  setFull(on)
+  // iPhones cannot fullscreen a web page, so hiding the song list is all that happens there
+  if (on) document.documentElement.requestFullscreen?.().catch(() => {})
+  else if (document.fullscreenElement) document.exitFullscreen()
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) setFull(false); else renderView() })
+window.addEventListener('resize', renderView)
 $('rename').onclick = () => {
   const song = current()
   const name = prompt('New name', song.name)?.trim()
