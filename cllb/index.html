@@ -56,8 +56,9 @@ details{position:relative}
 #view{flex:1;min-width:0;overflow:auto;padding:20px}
 .sheet{max-width:780px;margin:0 auto;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:28px 32px 48px;box-shadow:0 1px 3px #0000000f}
 .sheet h1{font-size:1.75em;line-height:1.2;letter-spacing:-.02em;padding-bottom:14px;border-bottom:2px solid var(--line);margin-bottom:6px;overflow-wrap:anywhere}
-.block{margin-top:1.3em}
-.sheet h2{display:inline-block;font-size:.72em;letter-spacing:.09em;text-transform:uppercase;background:var(--soft);color:var(--chord);border-radius:6px;padding:3px 9px;margin-bottom:.6em}
+.block{margin-top:2.1em}
+.block.cont{margin-top:.9em}
+.sheet h2{display:table;font-size:.78em;letter-spacing:.09em;text-transform:uppercase;background:var(--soft);color:var(--chord);border-radius:6px;padding:2px 9px;margin-bottom:.25em}
 .block>h2+*{clear:both}
 .tinted .block{border-radius:10px;padding:.45em .7em}
 .tinted .block[data-tint]{background:rgb(var(--tint) / .09)}
@@ -69,18 +70,18 @@ details{position:relative}
 .block[data-tint="3"]{--tint:236 72 153}
 .block[data-tint="4"]{--tint:139 92 246}
 .block[data-tint="5"]{--tint:6 182 212}
-.row{display:flex;flex-wrap:wrap;align-items:flex-end;margin-bottom:.35em}
+.row{display:flex;flex-wrap:wrap;align-items:flex-end;margin-bottom:.6em}
 .unit{display:inline-flex;max-width:100%}
 .seg{display:flex;flex-direction:column}
 .c{color:var(--chord);font-weight:700;font-size:.92em}
-.seg .c{min-height:1.4em;white-space:pre;padding-right:.25em;line-height:1.4}
+.seg .c{min-height:1.25em;white-space:pre;padding-right:.25em;line-height:1.25}
 .seg .c:empty{padding:0}
-.t{white-space:pre;min-height:1.45em}
+.t{white-space:pre;min-height:1.35em;line-height:1.35}
 .bars{display:flex;flex-wrap:wrap;gap:.5em;align-items:center;margin-bottom:.55em}
 .chip{background:var(--soft);border-radius:8px;padding:.2em .7em;min-width:2.8em;text-align:center}
 .bar-mark,.note{color:var(--muted)}
 .note{font-size:.85em;font-style:italic}
-.text{white-space:pre-wrap}
+.text{white-space:pre-wrap;line-height:1.6}
 .tab{font:.82em/1.35 ui-monospace,Menlo,Consolas,monospace;white-space:pre;overflow-x:auto}
 .empty{text-align:center;color:var(--muted);margin-top:20vh}
 
@@ -102,9 +103,10 @@ dialog::backdrop{background:#000a}
 dialog .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 
 #view:has(.fill){padding:0}
-.sheet.fill{max-width:none;min-height:100%;border:0;border-radius:0;box-shadow:none;padding:12px 24px;column-gap:40px;column-rule:1px solid var(--line)}
+.sheet.fill{max-width:none;min-height:100%;border:0;border-radius:0;box-shadow:none;padding:12px 24px;column-gap:72px;column-rule:1px solid var(--line)}
 .fill h1{column-span:all;font-size:1.4em;padding-bottom:6px;margin-bottom:0}
-.fill .block{margin-top:.8em}
+.fill .block{margin-top:1.7em}
+.fill .block.cont{margin-top:.7em}
 .fill .block.short{break-inside:avoid}
 .fill .row,.fill .bars,.fill .tab{break-inside:avoid}
 #speed{min-height:30px;width:120px;padding:0;border:0;background:none;accent-color:var(--accent)}
@@ -127,10 +129,14 @@ select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--li
 #view.paged{overflow:hidden;touch-action:pan-y pinch-zoom}
 #view .sheet.pages{max-width:none;min-height:0;margin:0;border:0;border-radius:0;box-shadow:none;background:none;padding:0;column-fill:auto}
 .pages h1{font-size:1.4em;padding-bottom:6px;margin-bottom:0}
-.pages .block{margin-top:.8em}
+.pages .block{margin-top:1.7em}
+.pages .block.cont{margin-top:.7em}
 .pages .block.short{break-inside:avoid}
 .sheet h2{break-after:avoid}
 .pages .row,.pages .bars,.pages .tab{break-inside:avoid}
+:is(.fill,.pages) .block:has(h2),:is(.fill,.pages) .block.cont{border-left:3px solid var(--soft);padding-left:14px}
+:is(.fill,.pages) .block:has(+ .cont){padding-bottom:.3em}
+:is(.fill,.pages) .block.cont{margin-top:0;padding-top:.6em}
 #pager{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(8px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px}
 #pager button{min-height:34px;width:52px;font-size:20px}
 @media (max-width:760px){
@@ -469,7 +475,9 @@ const sharedSong = id => session?.doc.getMap('songs').get(id)
 let shown = null
 let page = 0, pages = 1, lastPage = false
 let scrollMode = false     // auto scroll in fullscreen uses one long page
-const paged = () => document.body.classList.contains('full') && !scrollMode && $('editor').hidden && !!current()
+const upright = matchMedia('(max-width: 760px) and (orientation: portrait)')
+const fullView = () => document.body.classList.contains('full') && $('editor').hidden && !!current()
+const paged = () => !upright.matches && document.body.classList.contains('full') && !scrollMode && $('editor').hidden && !!current()
 
 // Lay the song out as screen-sized pages side by side.
 function paginate(view, sheet) {
@@ -485,7 +493,7 @@ function paginate(view, sheet) {
     sheet.style.columnWidth = (width - (columns - 1) * pad * 2) / columns - 0.5 + 'px'
     return Math.max(1, Math.ceil((sheet.scrollWidth + pad * 2 - 4) / view.clientWidth))
   }
-  const most = px => wide ? Math.max(1, Math.min(4, Math.floor(width / (px * 22)))) : 1
+  const most = px => wide ? Math.max(1, Math.min(4, Math.floor(width / (px * 24)))) : 1
   const chosen = wide ? manual : size
   // first try to get the whole song on one page at a readable size
   let one = false
@@ -509,8 +517,8 @@ function showPage() {
 
 // Next or previous page, running on into the neighbouring song.
 function turn(step) {
-  if (!paged()) return
-  if (page + step >= 0 && page + step < pages) { page += step; return showPage() }
+  if (!fullView()) return
+  if (paged() && page + step >= 0 && page + step < pages) { page += step; return showPage() }
   const list = sortedSongs()
   const song = list[list.findIndex(s => s.id === currentId) + step]
   if (!song) return
@@ -548,7 +556,7 @@ function fitToScreen(view, sheet) {
   sheet.className = 'sheet fill'
   const fits = () => view.scrollHeight <= view.clientHeight + 1 && view.scrollWidth <= view.clientWidth + 1
   // a column is never narrower than about 22 characters' height of text, so lines rarely wrap
-  const most = px => Math.max(1, Math.min(5, Math.floor(view.clientWidth / (px * 22))))
+  const most = px => Math.max(1, Math.min(5, Math.floor(view.clientWidth / (px * 24))))
   const tryAt = px => {
     view.style.fontSize = px + 'px'
     for (let n = 1; n <= most(px); n++) {
@@ -1213,7 +1221,8 @@ $('prev').onclick = () => turn(-1)
 $('next').onclick = () => turn(1)
 const KEYS = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, ' ': 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 }
 document.addEventListener('keydown', e => {
-  if (!KEYS[e.key] || !paged() || $('ask').open || !$('home').hidden) return
+  // on a scrolling view only left and right change song; the rest keep scrolling
+  if (!KEYS[e.key] || !fullView() || (!paged() && !['ArrowLeft', 'ArrowRight'].includes(e.key)) || $('ask').open || !$('home').hidden) return
   if (e.target.closest('input, textarea') || (e.key === ' ' && e.target.closest('button, summary'))) return
   e.preventDefault()
   turn(KEYS[e.key])
