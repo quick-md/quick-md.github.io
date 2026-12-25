@@ -85,15 +85,15 @@ dialog::backdrop{background:#000a}
 #askNote:empty{display:none}
 dialog .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 
-.sheet.cols{max-width:1500px;column-gap:48px;column-rule:1px solid var(--line);padding-bottom:20px}
-.sheet.cols h1{column-span:all}
-.sheet.cols .block{break-inside:avoid}
-.sheet.cols .row,.sheet.cols .bars,.sheet.cols .tab{break-inside:avoid}
+#view:has(.fill){padding:0}
+.sheet.fill{max-width:none;min-height:100%;border:0;border-radius:0;box-shadow:none;padding:12px 24px;column-gap:40px;column-rule:1px solid var(--line)}
+.fill h1{column-span:all;font-size:1.4em;padding-bottom:6px;margin-bottom:0}
+.fill .block{margin-top:.8em;break-inside:avoid}
+.fill .row,.fill .bars,.fill .tab{break-inside:avoid}
 #speed{min-height:30px;width:120px;padding:0;border:0;background:none;accent-color:var(--accent)}
 #fit,#chords{width:22px;min-height:22px;accent-color:var(--accent)}
 #view.nochords :is(.c,.bars,.tab){display:none}
 body.full aside,body.full #songsBtn,body.full #scrim{display:none}
-@media (min-width:800px){#view{padding:14px}.sheet.cols{padding-top:18px}}
 @media (max-width:760px){
   aside{position:fixed;inset:0 auto 0 0;z-index:11;width:min(300px,85vw);padding-top:calc(14px + env(safe-area-inset-top));transform:translateX(-105%);visibility:hidden;transition:transform .2s,visibility .2s}
   body.drawer aside{transform:none;visibility:visible}
@@ -204,6 +204,7 @@ let currentId = null
 let transpose = 0
 let size = 16
 let fit = true
+let manual = null    // text size picked while fitting to screen
 let session = null               // {host, peer, conns, doc, bound, ignored}
 
 /* ---------- storage: stays in this browser ---------- */
@@ -363,24 +364,32 @@ function renderView() {
   view.scrollTop = place
 }
 
-// Wide screens: try two or three columns, shrinking the text a little, until nothing needs scrolling.
+// Wide screens: use the whole window. Text is as large as will fit, unless you have picked a size.
 function fitToScreen(view, sheet) {
   if (view.clientWidth < 800) return
-  const fits = () => view.scrollHeight <= view.clientHeight + 1
-  if (fits()) return
-  const most = view.clientWidth >= 1500 ? 3 : 2
-  for (let px = size; px >= 13; px--) {
+  sheet.className = 'sheet fill'
+  const fits = () => view.scrollHeight <= view.clientHeight + 1 && view.scrollWidth <= view.clientWidth + 1
+  // a column is never narrower than about 22 characters' height of text, so lines rarely wrap
+  const most = px => Math.max(1, Math.min(5, Math.floor(view.clientWidth / (px * 22))))
+  const tryAt = px => {
     view.style.fontSize = px + 'px'
-    for (let n = 2; n <= most; n++) {
-      sheet.className = 'sheet cols'
+    for (let n = 1; n <= most(px); n++) {
       sheet.style.columnCount = n
-      if (fits()) return
+      if (fits()) return true
     }
+    return false
   }
-  // too long to fit: one column reads better than scrolling up and down between two
-  view.style.fontSize = size + 'px'
-  sheet.className = 'sheet'
-  sheet.style.columnCount = ''
+  // at a chosen size that is too big to fit, this leaves the most columns and you scroll
+  if (manual) return tryAt(manual)
+  for (let px = 32; px >= 12; px--) if (tryAt(px)) return
+  tryAt(size)
+}
+
+function resize(step) {
+  const view = $('view')
+  if (fit && view.clientWidth >= 800) manual = Math.max(10, Math.min(48, parseFloat(view.style.fontSize) + step))
+  else size = Math.max(10, Math.min(40, size + step))
+  renderView()
 }
 
 /* ---------- auto scroll ---------- */
@@ -776,10 +785,9 @@ document.addEventListener('click', e => {
 })
 $('up').onclick = () => { transpose = (transpose + 1) % 12; refresh() }
 $('down').onclick = () => { transpose = (transpose - 1) % 12; refresh() }
-$('bigger').onclick = () => { setFit(false); size = Math.min(40, size + 2); renderView() }
-$('smaller').onclick = () => { setFit(false); size = Math.max(10, size - 2); renderView() }
-function setFit(on) { fit = $('fit').checked = on }
-$('fit').onchange = () => { fit = $('fit').checked; if (fit) size = 16; renderView() }
+$('bigger').onclick = () => resize(2)
+$('smaller').onclick = () => resize(-2)
+$('fit').onchange = () => { fit = $('fit').checked; manual = null; renderView() }
 // each person chooses for themselves, so a singer can hide chords while the band keeps them
 function showChords() {
   $('view').classList.toggle('nochords', !$('chords').checked)
