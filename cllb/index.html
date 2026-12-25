@@ -36,7 +36,7 @@ aside h2{font-size:17px;padding:0 4px}
 .session{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px}
 #status{font-size:12.5px;color:var(--muted)}
 
-main{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+main{position:relative;flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
 header{display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;background:var(--card);border-bottom:1px solid var(--line)}
 .head{flex:1;min-width:0}
 #status{display:block}
@@ -103,12 +103,24 @@ dialog .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #view:has(.fill){padding:0}
 .sheet.fill{max-width:none;min-height:100%;border:0;border-radius:0;box-shadow:none;padding:12px 24px;column-gap:40px;column-rule:1px solid var(--line)}
 .fill h1{column-span:all;font-size:1.4em;padding-bottom:6px;margin-bottom:0}
-.fill .block{margin-top:.8em;break-inside:avoid}
+.fill .block{margin-top:.8em}
+.fill .block.short{break-inside:avoid}
 .fill .row,.fill .bars,.fill .tab{break-inside:avoid}
 #speed{min-height:30px;width:120px;padding:0;border:0;background:none;accent-color:var(--accent)}
-#fit,#chords,#colours{width:22px;min-height:22px;accent-color:var(--accent)}
+#fit,#chords,#colours,#follow{width:22px;min-height:22px;accent-color:var(--accent)}
 #view.nochords :is(.c,.bars,.tab){display:none}
 body.full aside,body.full #songsBtn,body.full #scrim{display:none}
+#toHost{min-height:28px;font-size:12.5px;padding:0 10px;margin-top:3px;max-width:100%;overflow:hidden;color:var(--chord)}
+#list .move{width:34px;min-height:34px;padding:0;flex:none;border:1px solid var(--line);background:var(--card);justify-content:center}
+#view.paged{overflow:hidden;touch-action:pan-y pinch-zoom}
+#view .sheet.pages{max-width:none;min-height:0;margin:0;border:0;border-radius:0;box-shadow:none;background:none;padding:0;column-fill:auto}
+.pages h1{font-size:1.4em;padding-bottom:6px;margin-bottom:0}
+.pages .block{margin-top:.8em}
+.pages .block.short{break-inside:avoid}
+.sheet h2{break-after:avoid}
+.pages .row,.pages .bars,.pages .tab{break-inside:avoid}
+#pager{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(8px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px}
+#pager button{min-height:34px;width:52px;font-size:20px}
 @media (max-width:760px){
   aside{position:fixed;inset:0 auto 0 0;z-index:11;width:min(300px,85vw);padding-top:calc(14px + env(safe-area-inset-top));transform:translateX(-105%);visibility:hidden;transition:transform .2s,visibility .2s}
   body.drawer aside{transform:none;visibility:visible}
@@ -131,7 +143,7 @@ body.full aside,body.full #songsBtn,body.full #scrim{display:none}
     <label class="btn primary">Open .txt<input id="files" type="file" accept=".txt,.pro,.cho,text/plain" multiple hidden></label>
     <button id="new">New song</button>
   </div>
-  <button id="select" hidden>Select songs</button>
+  <button id="select" hidden>Arrange or delete</button>
   <div id="selectBar" hidden>
     <label><input id="selectAll" type="checkbox"> Select all</label>
     <button id="deleteSelected">Delete (0)</button>
@@ -151,7 +163,7 @@ body.full aside,body.full #songsBtn,body.full #scrim{display:none}
 <main>
   <header>
     <button id="songsBtn" aria-label="Songs">☰</button>
-    <div class="head"><div id="title">Chord Charts</div><span id="status">Not in a session</span></div>
+    <div class="head"><div id="title">Chord Charts</div><span id="status">Not in a session</span><button id="toHost" hidden></button></div>
     <button id="play" aria-label="Auto scroll">▶</button>
     <button id="full" aria-label="Fullscreen">⛶</button>
     <button id="toggleEdit">Edit</button>
@@ -160,6 +172,7 @@ body.full aside,body.full #songsBtn,body.full #scrim{display:none}
       <div class="pop">
         <div class="step"><span>Key</span><button id="down" class="stay" aria-label="Key down">−</button><b id="key">0</b><button id="up" class="stay" aria-label="Key up">+</button></div>
         <div class="step"><span>Text size</span><button id="smaller" class="stay" aria-label="Smaller text">A−</button><button id="bigger" class="stay" aria-label="Bigger text">A+</button></div>
+        <label class="step" id="followRow" hidden><span>Follow host's song</span><input id="follow" type="checkbox"></label>
         <label class="step"><span>Section colours</span><input id="colours" type="checkbox"></label>
         <label class="step"><span>Show chords</span><input id="chords" type="checkbox" checked></label>
         <label class="step"><span>Scroll speed</span><input id="speed" type="range" min="1" max="10" value="3"></label>
@@ -174,6 +187,7 @@ body.full aside,body.full #songsBtn,body.full #scrim{display:none}
     <textarea id="editor" spellcheck="false" aria-label="Song text" hidden></textarea>
     <div id="view"></div>
   </div>
+  <div id="pager" hidden><button id="prev" aria-label="Previous page">‹</button><span id="pageNumber"></span><button id="next" aria-label="Next page">›</button></div>
 </main>
 <div id="home" hidden>
   <h1>Chord Charts</h1>
@@ -378,7 +392,11 @@ function renderChart(song) {
       } else body().append(chordsOnly(line))
     } else body().append(el('div', 'text', line))
   }
-  for (const part of sheet.querySelectorAll('.block')) part.classList.toggle('cont', !!part.cont)
+  for (const part of sheet.querySelectorAll('.block')) {
+    part.classList.toggle('cont', !!part.cont)
+    // short sections stay whole; long ones may run on to the next column or page
+    part.classList.toggle('short', part.children.length <= 7)
+  }
   return sheet
 }
 
@@ -387,12 +405,68 @@ const current = () => songs.get(currentId)
 const sharedSong = id => session?.doc.getMap('songs').get(id)
 
 let shown = null
+let page = 0, pages = 1, lastPage = false
+let scrollMode = false     // auto scroll in fullscreen uses one long page
+const paged = () => document.body.classList.contains('full') && !scrollMode && $('editor').hidden && !!current()
+
+// Lay the song out as screen-sized pages side by side.
+function paginate(view, sheet) {
+  const wide = view.clientWidth >= 800
+  const pad = wide ? 28 : 14
+  view.style.padding = `10px ${pad}px 0`
+  view.scrollTop = view.scrollLeft = 0
+  const width = view.clientWidth - pad * 2
+  sheet.className = 'sheet pages'
+  Object.assign(sheet.style, { width: width + 'px', height: view.clientHeight - 62 + 'px', columnGap: pad * 2 + 'px' })
+  const layout = (px, columns) => {
+    view.style.fontSize = px + 'px'
+    sheet.style.columnWidth = (width - (columns - 1) * pad * 2) / columns - 0.5 + 'px'
+    return Math.max(1, Math.ceil((sheet.scrollWidth + pad * 2 - 4) / view.clientWidth))
+  }
+  const most = px => wide ? Math.max(1, Math.min(4, Math.floor(width / (px * 22)))) : 1
+  const chosen = wide ? manual : size
+  // first try to get the whole song on one page at a readable size
+  let one = false
+  for (let px = chosen ?? 32; px >= (chosen ?? 18) && !one; px--)
+    for (let n = 1; n <= most(px) && !one; n++) one = layout(px, n) === 1
+  pages = one ? 1 : layout(chosen ?? 20, most(chosen ?? 20))
+  page = lastPage ? pages - 1 : Math.min(page, pages - 1)
+  lastPage = false
+  showPage()
+}
+
+function showPage() {
+  const sheet = $('view').firstElementChild
+  sheet.style.transform = `translateX(${-page * $('view').clientWidth}px)`
+  const list = sortedSongs()
+  $('pageNumber').textContent = `${page + 1} / ${pages}`
+  const at = list.findIndex(s => s.id === currentId)
+  $('prev').disabled = page === 0 && at <= 0
+  $('next').disabled = page === pages - 1 && at === list.length - 1
+}
+
+// Next or previous page, running on into the neighbouring song.
+function turn(step) {
+  if (!paged()) return
+  if (page + step >= 0 && page + step < pages) { page += step; return showPage() }
+  const list = sortedSongs()
+  const song = list[list.findIndex(s => s.id === currentId) + step]
+  if (!song) return
+  lastPage = step < 0
+  page = 0
+  open(song.id)
+}
+
 function renderView() {
   const view = $('view')
   const song = current()
   const place = shown === currentId ? view.scrollTop : 0
+  if (shown !== currentId) page = 0
   shown = currentId
   view.style.fontSize = size + 'px'
+  view.style.padding = ''
+  view.classList.toggle('paged', paged())
+  $('pager').hidden = !paged()
   $('title').textContent = song?.name ?? 'Chord Charts'
   if (!song) {
     const empty = el('div', 'empty')
@@ -401,7 +475,8 @@ function renderView() {
   }
   const sheet = renderChart(song)
   view.replaceChildren(sheet)
-  if (fit) fitToScreen(view, sheet)
+  if (paged()) return paginate(view, sheet)
+  if (fit && $('editor').hidden && !scrollMode) fitToScreen(view, sheet)
   view.scrollTop = place
 }
 
@@ -445,7 +520,8 @@ function stopScroll() {
 
 function startScroll() {
   const view = $('view')
-  if (view.scrollHeight <= view.clientHeight + 1) return
+  if (!scrollMode) { scrollMode = true; renderView() }
+  if (view.scrollHeight <= view.clientHeight + 1) { scrollMode = false; return renderView() }
   let at = view.scrollTop, then = null
   const step = now => {
     // follow the reader if they scroll by hand
@@ -460,7 +536,21 @@ function startScroll() {
   $('play').classList.add('primary')
 }
 
-const sortedSongs = () => [...songs.values()].sort((a, b) => a.name.localeCompare(b.name))
+const sortedSongs = () => [...songs.values()].sort((a, b) =>
+  (a.order ?? 1e9) - (b.order ?? 1e9) || a.name.localeCompare(b.name))
+
+// Saved on this device. The host's order is also sent to the room.
+function move(id, step) {
+  const list = sortedSongs()
+  const from = list.findIndex(s => s.id === id), to = from + step
+  if (to < 0 || to >= list.length) return
+  list.splice(to, 0, ...list.splice(from, 1))
+  list.forEach((song, order) => { if (song.order !== order) save({ ...song, order }) })
+  if (session?.host) session.doc.transact(() => {
+    for (const [order, song] of list.entries()) sharedSong(song.id)?.set('order', order)
+  }, 'local')
+  renderList()
+}
 const firstSong = () => sortedSongs()[0]?.id ?? null
 let selected = null              // a Set of song ids while choosing what to delete
 
@@ -479,6 +569,13 @@ function renderList() {
     row.append(el('span', 'name', song.name))
     if (song.temp) row.append(el('span', 'tag', 'room'))
     else if (sharedSong(song.id)) row.append(el('span', 'tag', 'shared'))
+    if (selected) for (const [step, arrow, word] of [[-1, '↑', 'up'], [1, '↓', 'down']]) {
+      const button = el('button', 'move', arrow)
+      button.setAttribute('aria-label', `Move ${song.name} ${word}`)
+      button.disabled = !sorted[sorted.indexOf(song) + step]
+      button.onclick = e => { e.preventDefault(); move(song.id, step) }
+      row.append(button)
+    }
     return row
   }))
   renderSelect()
@@ -487,7 +584,7 @@ function renderList() {
 function renderSelect() {
   const mine = sortedSongs().filter(s => !s.temp)
   if (selected) for (const id of selected) if (!songs.has(id)) selected.delete(id)
-  $('select').hidden = !!selected || !mine.length
+  $('select').hidden = !!selected || !songs.size
   $('selectBar').hidden = !selected
   if (!selected) return
   $('selectAll').checked = !!mine.length && selected.size === mine.length
@@ -508,7 +605,7 @@ async function deleteSelected() {
     else { ids.forEach(id => session.bound.delete(id)); pull() }
   }
   if (!songs.has(currentId)) open(firstSong())
-  else { $('editor').value = current().text; refresh() }
+  else { $('editor').value = textOf(current()); refresh() }
 }
 
 // Guests: keep a room song on this device.
@@ -523,6 +620,11 @@ function renderButtons() {
   $('share').hidden = !session || session.host || !has || !!sharedSong(currentId)
   for (const id of ['copy','shareAll','leave']) $(id).hidden = !session
   $('start').hidden = !!session
+  const guest = !!session && !session.host
+  $('followRow').hidden = !guest
+  const theirs = guest && songs.get(session.hostSong)
+  $('toHost').hidden = !theirs || session.hostSong === currentId
+  if (theirs) $('toHost').textContent = `Host is on ${theirs.name} →`
   $('keep').hidden = !current()?.temp
   $('keepAll').hidden = ![...songs.values()].some(s => s.temp)
   const editing = !$('editor').hidden
@@ -534,17 +636,18 @@ function renderButtons() {
 function refresh() { renderList(); renderView(); renderButtons() }
 
 function open(id) {
-  if (id !== currentId) { transpose = 0; stopScroll() }
+  if (draft && draft.id !== id) commitDraft()
+  if (id !== currentId) { transpose = 0; scrollMode = false; stopScroll() }
   currentId = id
   if (id) sessionStorage.setItem('last', id)
-  $('editor').value = current()?.text ?? ''
+  $('editor').value = current() ? textOf(current()) : ''
   present()
   refresh()
 }
 
 /* ---------- editing ---------- */
 // Turn a textarea change into the smallest insert/delete, so two editors can merge.
-function applyDiff(ytext, next) {
+function applyDiff(ytext, next, origin) {
   const prev = ytext.toString()
   let start = 0
   while (start < prev.length && start < next.length && prev[start] === next[start]) start++
@@ -553,21 +656,56 @@ function applyDiff(ytext, next) {
          prev[prev.length - 1 - end] === next[next.length - 1 - end]) end++
   if (start && /[\uD800-\uDBFF]/.test(prev[start - 1])) start--
   if (end && /[\uDC00-\uDFFF]/.test(prev[prev.length - end])) end--
-  session.doc.transact(() => {
+  ytext.doc.transact(() => {
     ytext.delete(start, prev.length - start - end)
     ytext.insert(start, next.slice(start, next.length - end))
-  }, 'local')
+  }, origin)
 }
+
+// While you edit a shared song your typing goes into a private copy, merged into the room on Done.
+let draft = null        // {id, name, entry, doc, base, text}
+const textOf = song => draft?.id === song.id ? draft.text : song.text
+const connected = () => !!session && (session.host || [...session.conns].some(c => c.open))
+
+function commitDraft() {
+  const d = draft
+  if (!d) return
+  draft = null
+  const entry = session && sharedSong(d.id)
+  if (d.text !== d.base) {
+    if (connected() && entry === d.entry) {
+      Y.applyUpdate(session.doc, Y.encodeStateAsUpdate(d.doc, Y.encodeStateVector(session.doc)), 'local')
+    } else if (connected() && entry && entry.get('text').toString() === d.base) {
+      applyDiff(entry.get('text'), d.text, 'local')
+    } else {
+      // no way to send it safely: keep your version rather than lose it
+      save({ id: newId(), name: `${d.name} (my edit)`, text: d.text })
+      setStatus('Could not share your edit, so it was saved as a copy')
+    }
+  }
+  if (current()) $('editor').value = current().text
+}
+
+let redraw = 0
+const redrawSoon = () => { clearTimeout(redraw); redraw = setTimeout(renderView, 250) }
 
 $('editor').oninput = () => {
   const song = current()
   if (!song) return
   const text = $('editor').value
-  const shared = sharedSong(song.id)
-  if (shared) applyDiff(shared.get('text'), text)
-  save({ ...song, text })
-  renderView()
+  const entry = sharedSong(song.id)
+  if (entry && !draft) {
+    const doc = new Y.Doc()
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(session.doc))
+    draft = { id: song.id, name: song.name, entry, doc, base: entry.get('text').toString() }
+  }
+  if (draft) {
+    draft.text = text
+    applyDiff(draft.doc.getMap('songs').get(song.id).get('text'), text)
+  } else save({ ...song, text })
+  redrawSoon()
 }
+window.addEventListener('beforeunload', e => { if (draft && draft.text !== draft.base) e.preventDefault() })
 
 /* ---------- live session: the host is the hub, everyone connects to it ---------- */
 function share(song) {
@@ -575,6 +713,7 @@ function share(song) {
   const entry = new Y.Map()
   entry.set('name', song.name)
   entry.set('text', new Y.Text(song.text))
+  if (song.order !== undefined) entry.set('order', song.order)
   session.bound.set(song.id, entry)
   session.doc.transact(() => session.doc.getMap('songs').set(song.id, entry), 'local')
 }
@@ -587,6 +726,8 @@ const send = (message, except) => {
 function present() {
   if (!session?.host || !current()) return
   share(current())
+  if (session.shown === currentId) return
+  session.shown = currentId
   send({ type: 'show', id: currentId })
 }
 
@@ -599,6 +740,7 @@ function newDoc() {
   const doc = new Y.Doc()
   session.doc = doc
   session.bound = new Map()
+  session.orders = new Map()
   doc.on('update', (data, origin) => {
     // local edits go to everyone; the host also passes a guest's edit on to the other guests
     if (origin === 'local') send({ type: 'update', data })
@@ -617,7 +759,13 @@ function showWanted() {
 
 function receive(message, conn) {
   if (message?.type === 'update') Y.applyUpdate(session.doc, new Uint8Array(message.data), conn)
-  if (message?.type === 'show' && !session.host) session.wanted = message.id
+  if (message?.type === 'show' && !session.host) {
+    // jump to the host's song when you first arrive, after that only if you asked to follow
+    session.hostSong = message.id
+    if (!session.arrived || $('follow').checked) session.wanted = message.id
+    session.arrived = true
+    renderButtons()
+  }
   showWanted()
 }
 
@@ -630,15 +778,21 @@ function pull() {
     if (!(ytext instanceof Y.Text)) continue
     const name = String(entry.get('name') || 'Untitled')
     const text = ytext.toString()
-    const mine = songs.get(id)
+    let mine = songs.get(id)
+    const order = entry.get('order')
+    if (!session.host && mine && order !== undefined && session.orders.get(id) !== order) {
+      session.orders.set(id, order)
+      mine = { ...mine, order }
+      save(mine)
+    }
     // First time we see this shared copy: never overwrite a different version of yours.
     if (session.bound.get(id) !== entry) {
       if (mine && !mine.temp && mine.text !== text) save({ id: newId(), name: `${mine.name} (my copy)`, text: mine.text })
       session.bound.set(id, entry)
     }
     if (mine?.text === text && mine.name === name) continue
-    save({ id, name, text, temp: !session.host && (!mine || !!mine.temp) })
-    if (id === currentId && editor.value !== text) {
+    save({ id, name, text, order: mine?.order ?? order, temp: !session.host && (!mine || !!mine.temp) })
+    if (id === currentId && draft?.id !== id && editor.value !== text) {
       // keep the cursor in place when someone else types above it
       const before = editor.value
       let same = 0
@@ -828,6 +982,7 @@ function showMenu(step) {
 }
 
 function endSession() {
+  commitDraft()
   const peer = session?.peer
   session = null
   peer?.destroy()
@@ -838,6 +993,7 @@ function endSession() {
 }
 
 function leave() {
+  commitDraft()
   endSession()
   sessionStorage.removeItem('hosting')
   sessionStorage.removeItem('joined')
@@ -870,7 +1026,12 @@ $('new').onclick = async () => {
   open(song.id)
   drawer(false)
 }
-$('toggleEdit').onclick = () => { $('editor').hidden = !$('editor').hidden; renderButtons(); renderView() }
+$('toggleEdit').onclick = () => {
+  if (!$('editor').hidden) commitDraft()
+  $('editor').hidden = !$('editor').hidden
+  scrollMode = false
+  refresh()
+}
 $('songsBtn').onclick = () => drawer(!document.body.classList.contains('drawer'))
 $('scrim').onclick = () => drawer(false)
 // close pop-up menus after a choice or a tap elsewhere
@@ -907,9 +1068,37 @@ $('speed').oninput = () => { try { localStorage.setItem('speed', $('speed').valu
 $('view').addEventListener('touchstart', () => { touching = true }, { passive: true })
 for (const type of ['touchend', 'touchcancel']) $('view').addEventListener(type, () => { touching = false }, { passive: true })
 
+$('prev').onclick = () => turn(-1)
+$('next').onclick = () => turn(1)
+const KEYS = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, ' ': 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 }
+document.addEventListener('keydown', e => {
+  if (!KEYS[e.key] || !paged() || $('ask').open || !$('home').hidden) return
+  if (e.target.closest('input, textarea') || (e.key === ' ' && e.target.closest('button, summary'))) return
+  e.preventDefault()
+  turn(KEYS[e.key])
+})
+let swipe = null
+$('view').addEventListener('touchstart', e => { swipe = e.touches.length === 1 ? e.touches[0] : null }, { passive: true })
+$('view').addEventListener('touchend', e => {
+  if (!swipe) return
+  const dx = e.changedTouches[0].clientX - swipe.clientX, dy = e.changedTouches[0].clientY - swipe.clientY
+  swipe = null
+  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) turn(dx < 0 ? 1 : -1)
+}, { passive: true })
+
+$('toHost').onclick = () => open(session.hostSong)
+try { $('follow').checked = localStorage.getItem('follow') === 'on' } catch {}
+$('follow').onchange = () => {
+  try { localStorage.setItem('follow', $('follow').checked ? 'on' : 'off') } catch {}
+  if ($('follow').checked && session?.hostSong) { session.wanted = session.hostSong; showWanted() }
+}
+
 /* ---------- fullscreen ---------- */
 function setFull(on) {
   document.body.classList.toggle('full', on)
+  scrollMode = false
+  stopScroll()
+  page = 0
   $('full').textContent = on ? '✕' : '⛶'
   $('full').setAttribute('aria-label', on ? 'Exit fullscreen' : 'Fullscreen')
   renderView()
@@ -933,7 +1122,7 @@ $('rename').onclick = () => {
   refresh()
 }
 $('download').onclick = () => {
-  const { name, text } = current()
+  const { name } = current(), text = textOf(current())
   const a = el('a')
   a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }))
   a.download = name.replace(/[\\/:*?"<>|]/g, '-') + '.txt'
