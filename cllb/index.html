@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Chord Charts</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Nunito:wght@400;700;800&family=Roboto+Condensed:wght@400;700&display=swap">
 <style>
 :root{--bg:#f4f5f7;--card:#fff;--fg:#171a21;--muted:#6b7280;--line:#e4e6eb;--accent:#4f46e5;--soft:#eeedfd;--chord:#4338ca;color-scheme:light}
 @media (prefers-color-scheme:dark){:root{--bg:#0e1014;--card:#171a21;--fg:#e9eaee;--muted:#969cab;--line:#272b36;--accent:#6d66f0;--soft:#23234a;--chord:#a5b4fc;color-scheme:dark}}
@@ -43,7 +44,7 @@ header{display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-
 #status,#title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #title{font-size:16px;font-weight:650}
 details{position:relative}
-.pop{position:absolute;right:0;top:calc(100% + 6px);z-index:5;width:230px;display:flex;flex-direction:column;gap:8px;padding:10px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px #0004}
+.pop{max-height:calc(100dvh - 90px);overflow:auto;position:absolute;right:0;top:calc(100% + 6px);z-index:5;width:230px;display:flex;flex-direction:column;gap:8px;padding:10px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px #0004}
 .step{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .step b{min-width:28px;text-align:center}
 .step button{width:56px}
@@ -107,11 +108,22 @@ dialog .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .fill .block.short{break-inside:avoid}
 .fill .row,.fill .bars,.fill .tab{break-inside:avoid}
 #speed{min-height:30px;width:120px;padding:0;border:0;background:none;accent-color:var(--accent)}
-#fit,#chords,#colours,#follow{width:22px;min-height:22px;accent-color:var(--accent)}
+#fit,#chords,#colours,#follow,#nashville{width:22px;min-height:22px;accent-color:var(--accent)}
 #view.nochords :is(.c,.bars,.tab){display:none}
 body.full aside,body.full #songsBtn,body.full #scrim{display:none}
 #toHost{min-height:28px;font-size:12.5px;padding:0 10px;margin-top:3px;max-width:100%;overflow:hidden;color:var(--chord)}
-#list .move{width:34px;min-height:34px;padding:0;flex:none;border:1px solid var(--line);background:var(--card);justify-content:center}
+#list .grip{width:36px;min-height:36px;padding:0;margin-right:-8px;flex:none;border:0;background:none;color:var(--muted);font-size:20px;cursor:grab;touch-action:none;justify-content:center}
+#list .song[data-id]{cursor:grab;user-select:none;-webkit-user-select:none}
+#list .song.dragging{background:var(--soft);box-shadow:0 4px 16px #0004;cursor:grabbing}
+select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;min-height:36px;padding:0 6px;width:120px}
+#view[data-font="clear"]{font-family:"Atkinson Hyperlegible",system-ui,sans-serif}
+#view[data-font="rounded"]{font-family:Nunito,ui-rounded,system-ui,sans-serif}
+#view[data-font="condensed"]{font-family:"Roboto Condensed","Arial Narrow",sans-serif}
+#view[data-font="serif"]{font-family:Georgia,"Times New Roman",serif}
+#view[data-font="mono"]{font-family:ui-monospace,Menlo,Consolas,monospace}
+#toggleEdit{position:absolute;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:4;width:56px;height:56px;padding:0;border-radius:50%;font-size:24px;box-shadow:0 6px 20px #0005;opacity:.92}
+#view:not(.paged){scroll-padding-bottom:88px}
+@media (max-width:760px){#view .sheet{padding-bottom:calc(96px + env(safe-area-inset-bottom))}}
 #view.paged{overflow:hidden;touch-action:pan-y pinch-zoom}
 #view .sheet.pages{max-width:none;min-height:0;margin:0;border:0;border-radius:0;box-shadow:none;background:none;padding:0;column-fill:auto}
 .pages h1{font-size:1.4em;padding-bottom:6px;margin-bottom:0}
@@ -166,13 +178,18 @@ body.full aside,body.full #songsBtn,body.full #scrim{display:none}
     <div class="head"><div id="title">Chord Charts</div><span id="status">Not in a session</span><button id="toHost" hidden></button></div>
     <button id="play" aria-label="Auto scroll">▶</button>
     <button id="full" aria-label="Fullscreen">⛶</button>
-    <button id="toggleEdit">Edit</button>
     <details>
       <summary aria-label="Song options">Aa ♯</summary>
       <div class="pop">
         <div class="step"><span>Key</span><button id="down" class="stay" aria-label="Key down">−</button><b id="key">0</b><button id="up" class="stay" aria-label="Key up">+</button></div>
         <div class="step"><span>Text size</span><button id="smaller" class="stay" aria-label="Smaller text">A−</button><button id="bigger" class="stay" aria-label="Bigger text">A+</button></div>
         <label class="step" id="followRow" hidden><span>Follow host's song</span><input id="follow" type="checkbox"></label>
+        <label class="step"><span>Font</span><select id="font">
+          <option value="system">Standard</option><option value="clear">Easy read</option><option value="rounded">Rounded</option>
+          <option value="condensed">Narrow</option><option value="serif">Serif</option><option value="mono">Typewriter</option>
+        </select></label>
+        <label class="step"><span>Nashville numbers</span><input id="nashville" type="checkbox"></label>
+        <label class="step"><span>Song key</span><select id="songKey"><option value="">Auto</option></select></label>
         <label class="step"><span>Section colours</span><input id="colours" type="checkbox"></label>
         <label class="step"><span>Show chords</span><input id="chords" type="checkbox" checked></label>
         <label class="step"><span>Scroll speed</span><input id="speed" type="range" min="1" max="10" value="3"></label>
@@ -187,6 +204,7 @@ body.full aside,body.full #songsBtn,body.full #scrim{display:none}
     <textarea id="editor" spellcheck="false" aria-label="Song text" hidden></textarea>
     <div id="view"></div>
   </div>
+  <button id="toggleEdit" class="primary" aria-label="Edit song">✎</button>
   <div id="pager" hidden><button id="prev" aria-label="Previous page">‹</button><span id="pageNumber"></span><button id="next" aria-label="Next page">›</button></div>
 </main>
 <div id="home" hidden>
@@ -265,8 +283,46 @@ const FILLER = /^(?:\||\|\||:\||\|:|-+|\/+|%|\.+|x\d+|\d+x|\(x\d+\))$/i
 const NOTES = ['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B']
 const PITCH = { C:0, D:2, E:4, F:5, G:7, A:9, B:11 }
 
+const DEGREES = ['1','b2','2','b3','3','4','b5','5','b6','6','b7','7']
+const RAISED = '⁰¹²³⁴⁵⁶⁷⁸⁹'
+let tonic = null       // set while drawing a chart in numbers
+const pitchOf = (note, acc) => (PITCH[note] + (acc === '#' || acc === '♯' ? 1 : acc ? -1 : 0) + 12) % 12
+
+function toNumber(chord) {
+  const [main, bass] = chord.split('/')
+  const degree = part => part.replace(/^([A-G])([#b♯♭]?)(.*)$/, (_, note, acc, rest) =>
+    DEGREES[(pitchOf(note, acc) - tonic + 12) % 12] + rest.replace(/\d/g, d => RAISED[d]))
+  return bass ? degree(main) + '/' + degree(bass) : degree(main)
+}
+
+// The major key the numbers count from: written in the song if possible, otherwise a best guess.
+function findKey(text) {
+  const written = text.match(/^\s*\{?\s*key(?:\s+of)?\s*[:=-]\s*([A-G])([#b♯♭]?)\s*(m(?!aj)|min)?/im)
+  if (written) return (pitchOf(written[1], written[2]) + (written[3] ? 3 : 0)) % 12
+  const chords = []
+  for (const line of text.split('\n')) {
+    const tokens = isChordLine(line) ? line.trim().split(/\s+/) : [...line.matchAll(/\[([^\]]*)\]/g)].map(m => m[1])
+    for (const token of tokens) {
+      const m = token.replace(/\|/g, '').match(/^([A-G])([#b♯♭]?)(m(?!aj)|min)?/)
+      if (m && CHORD.test(token.replace(/\|/g, ''))) chords.push([pitchOf(m[1], m[2]), !!m[3]])
+    }
+  }
+  if (!chords.length) return 0
+  const DIATONIC = { 0: false, 2: true, 4: true, 5: false, 7: false, 9: true }   // degree -> is minor
+  const score = key => chords.reduce((sum, [root, minor], i) => {
+    const step = (root - key + 12) % 12
+    const home = step === 0 && !minor && (i === 0 || i === chords.length - 1) ? 3 : 0
+    return sum + (DIATONIC[step] === minor ? 2 : step in DIATONIC ? 1 : 0) + home
+  }, 0)
+  return [...Array(12).keys()].reduce((best, key) => score(key) > score(best) ? key : best, 0)
+}
+
+const keyChoices = () => { try { return JSON.parse(localStorage.getItem('keys')) ?? {} } catch { return {} } }
+
 function shift(chord) {
-  if (!transpose || /^N/.test(chord)) return chord
+  if (/^N/.test(chord)) return chord
+  if (tonic !== null) return toNumber(chord)
+  if (!transpose) return chord
   return chord.replace(/(^|\/)([A-G])([#b♯♭]?)/g, (_, lead, note, acc) => {
     const step = acc === '#' || acc === '♯' ? 1 : acc ? -1 : 0
     return lead + NOTES[(PITCH[note] + step + transpose + 24) % 12]
@@ -351,6 +407,12 @@ function renderChart(song) {
   const sheet = el('article', 'sheet')
   const title = el('h1', '', song.name)
   sheet.append(title)
+  const detected = findKey(song.text)
+  const key = Number(keyChoices()[song.id] ?? detected)
+  $('songKey').options[0].textContent = `Auto (${NOTES[detected]})`
+  $('songKey').value = keyChoices()[song.id] ?? ''
+  tonic = $('nashville').checked ? key : null
+  if (tonic !== null) sheet.append(el('div', 'note', `1 = ${NOTES[(key + transpose + 12) % 12]}`))
   let block = null, tint = null
   const tints = new Map()     // repeats of a section ("Chorus 1") get the same colour
   const body = () => {
@@ -541,20 +603,63 @@ const sortedSongs = () => [...songs.values()].sort((a, b) =>
 
 // Saved on this device. The host's order is also sent to the room.
 function move(id, step) {
-  const list = sortedSongs()
-  const from = list.findIndex(s => s.id === id), to = from + step
-  if (to < 0 || to >= list.length) return
-  list.splice(to, 0, ...list.splice(from, 1))
-  list.forEach((song, order) => { if (song.order !== order) save({ ...song, order }) })
-  if (session?.host) session.doc.transact(() => {
-    for (const [order, song] of list.entries()) sharedSong(song.id)?.set('order', order)
-  }, 'local')
+  const ids = sortedSongs().map(s => s.id)
+  const from = ids.indexOf(id), to = from + step
+  if (to < 0 || to >= ids.length) return
+  ids.splice(to, 0, ...ids.splice(from, 1))
+  saveOrder(ids)
+}
+
+function saveOrder(ids) {
+  ids.forEach((id, order) => {
+    const song = songs.get(id)
+    if (song && song.order !== order) save({ ...song, order })
+  })
+  if (session?.host) session.doc.transact(() => ids.forEach((id, order) => sharedSong(id)?.set('order', order)), 'local')
   renderList()
 }
+
+// Pointer events rather than HTML drag and drop, which does not work on phones.
+// A mouse can drag anywhere on a row; a finger uses the handle, so the list can still scroll.
+let dragging = null
+function startDrag(e, row) {
+  if (e.button !== 0 || (e.pointerType !== 'mouse' && !e.target.closest('.grip')) || e.target.closest('input')) return
+  const list = $('list'), from = e.clientY
+  const onMove = ev => {
+    if (!dragging && Math.abs(ev.clientY - from) < 5) return
+    dragging = row
+    row.classList.add('dragging')
+    const box = list.getBoundingClientRect()
+    if (ev.clientY < box.top + 36) list.scrollTop -= 10
+    if (ev.clientY > box.bottom - 36) list.scrollTop += 10
+    const after = [...list.children].find(other => {
+      const r = other.getBoundingClientRect()
+      return other !== row && ev.clientY < r.top + r.height / 2
+    })
+    if (row.nextElementSibling !== (after ?? null)) list.insertBefore(row, after ?? null)
+  }
+  const onUp = () => {
+    removeEventListener('pointermove', onMove)
+    removeEventListener('pointerup', onUp)
+    removeEventListener('pointercancel', onUp)
+    if (!dragging) return
+    dragging = null
+    // the click that follows a mouse drag must not tick the box
+    const swallow = ev => { ev.preventDefault(); ev.stopPropagation() }
+    addEventListener('click', swallow, { capture: true, once: true })
+    setTimeout(() => removeEventListener('click', swallow, { capture: true }))
+    saveOrder([...list.children].map(child => child.dataset.id))
+  }
+  addEventListener('pointermove', onMove)
+  addEventListener('pointerup', onUp)
+  addEventListener('pointercancel', onUp)
+}
+
 const firstSong = () => sortedSongs()[0]?.id ?? null
 let selected = null              // a Set of song ids while choosing what to delete
 
 function renderList() {
+  if (dragging) return
   const sorted = sortedSongs()
   $('list').replaceChildren(...sorted.map(song => {
     const row = el(selected ? 'label' : 'button', 'song' + (song.id === currentId ? ' on' : ''))
@@ -569,12 +674,22 @@ function renderList() {
     row.append(el('span', 'name', song.name))
     if (song.temp) row.append(el('span', 'tag', 'room'))
     else if (sharedSong(song.id)) row.append(el('span', 'tag', 'shared'))
-    if (selected) for (const [step, arrow, word] of [[-1, '↑', 'up'], [1, '↓', 'down']]) {
-      const button = el('button', 'move', arrow)
-      button.setAttribute('aria-label', `Move ${song.name} ${word}`)
-      button.disabled = !sorted[sorted.indexOf(song) + step]
-      button.onclick = e => { e.preventDefault(); move(song.id, step) }
-      row.append(button)
+    if (selected) {
+      row.dataset.id = song.id
+      row.onpointerdown = e => startDrag(e, row)
+      const grip = el('button', 'grip', '≡')
+      grip.type = 'button'
+      grip.setAttribute('aria-label', `Move ${song.name}. Drag, or use the up and down arrow keys`)
+      grip.onclick = e => e.preventDefault()
+      grip.onkeydown = e => {
+        const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
+        if (!step) return
+        e.preventDefault()
+        e.stopPropagation()
+        move(song.id, step)
+        $('list').querySelector(`[data-id="${song.id}"] .grip`)?.focus()
+      }
+      row.append(grip)
     }
     return row
   }))
@@ -628,7 +743,9 @@ function renderButtons() {
   $('keep').hidden = !current()?.temp
   $('keepAll').hidden = ![...songs.values()].some(s => s.temp)
   const editing = !$('editor').hidden
-  $('toggleEdit').textContent = editing ? 'Done' : 'Edit'
+  $('toggleEdit').textContent = editing ? '✓' : '✎'
+  $('toggleEdit').setAttribute('aria-label', editing ? 'Done editing' : 'Edit song')
+  $('toggleEdit').hidden = !has || document.body.classList.contains('full')
   $('panes').classList.toggle('editing', editing)
   $('key').textContent = (transpose > 0 ? '+' : '') + transpose
 }
@@ -1049,6 +1166,30 @@ function showChords() {
   $('view').classList.toggle('nochords', !$('chords').checked)
   renderView()
 }
+for (const [i, note] of NOTES.entries()) $('songKey').add(new Option(note, i))
+try { $('nashville').checked = localStorage.getItem('nashville') === 'on' } catch {}
+$('nashville').onchange = () => {
+  try { localStorage.setItem('nashville', $('nashville').checked ? 'on' : 'off') } catch {}
+  renderView()
+}
+$('songKey').onchange = () => {
+  const keys = keyChoices()
+  if ($('songKey').value === '') delete keys[currentId]
+  else keys[currentId] = $('songKey').value
+  try { localStorage.setItem('keys', JSON.stringify(keys)) } catch {}
+  renderView()
+}
+const setFont = () => { $('view').dataset.font = $('font').value }
+try { $('font').value = localStorage.getItem('font') || 'system' } catch {}
+if (!$('font').value) $('font').value = 'system'
+setFont()
+$('font').onchange = () => {
+  try { localStorage.setItem('font', $('font').value) } catch {}
+  setFont()
+  renderView()
+}
+// a font that arrives late changes line widths, so lay the song out again
+document.fonts?.addEventListener('loadingdone', () => renderView())
 try { $('colours').checked = localStorage.getItem('colours') === 'on' } catch {}
 $('view').classList.toggle('tinted', $('colours').checked)
 $('colours').onchange = () => {
@@ -1095,12 +1236,15 @@ $('follow').onchange = () => {
 
 /* ---------- fullscreen ---------- */
 function setFull(on) {
+  // there is no edit button in fullscreen, so finish any edit first
+  if (on && !$('editor').hidden) { commitDraft(); $('editor').hidden = true }
   document.body.classList.toggle('full', on)
   scrollMode = false
   stopScroll()
   page = 0
   $('full').textContent = on ? '✕' : '⛶'
   $('full').setAttribute('aria-label', on ? 'Exit fullscreen' : 'Fullscreen')
+  renderButtons()
   renderView()
 }
 $('full').onclick = () => {
